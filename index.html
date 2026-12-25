@@ -104,6 +104,8 @@ details summary{cursor:pointer;font-weight:800;min-height:44px;display:flex;alig
 details summary::before{content:"+";font-size:24px;width:16px}
 details[open] summary::before{content:"–"}
 details p{margin:0 0 10px;max-width:66ch}
+details .feld{max-width:420px}
+details .meldung{margin:10px 0}
 progress{appearance:none;width:100%;height:10px;border:0;border-radius:5px;overflow:hidden;background:var(--linie)}
 progress::-webkit-progress-bar{background:var(--linie)}
 progress::-webkit-progress-value{background:var(--label)}
@@ -218,6 +220,12 @@ progress::-moz-progress-bar{background:var(--label)}
       <button class="btn zwei" id="sichern" type="button">CSV sichern</button>
       <button class="btn zwei" id="leeren" type="button">Liste leeren</button>
     </div>
+    <details>
+      <summary>Discogs als Zusatzquelle</summary>
+      <p>Discogs kennt auch seltene Songs, antwortet aber nur mit eigenem Token. Erzeuge ihn kostenlos unter <a href="https://www.discogs.com/settings/developers" target="_blank" rel="noopener">discogs.com/settings/developers</a> und füge ihn hier ein. Er bleibt in diesem Browser. Schreib ihn nicht in die Datei auf GitHub, die ist öffentlich.</p>
+      <label class="feld"><span>Discogs-Token</span><input id="discogs" type="password" autocomplete="off" spellcheck="false"></label>
+      <p class="meldung" id="discogsMeldung" role="status" hidden></p>
+    </details>
     <div id="liste"></div>
   </section>
 
@@ -271,6 +279,297 @@ const speicher = {
   lies(k, sonst) { try { return JSON.parse(localStorage.getItem('pk.' + k)) ?? sonst; } catch { return sonst; } },
   schreib(k, v) { try { localStorage.setItem('pk.' + k, JSON.stringify(v)); return true; } catch { return false; } },
 };
+
+/* ---------- Titel säubern ---------- */
+
+/* Klammern mit solchem Inhalt gehören nicht zum Songtitel. */
+const MUELL = new RegExp([
+  'offici|offizi|oficial|video|videoclip|\\baudio\\b|lyric|visuali[sz]er|remaster|\\bh[dq]\\b|\\b[48]k\\b|\\buhd\\b|\\bm\\/?v\\b|explicit|\\bclip\\b',
+  '\\b(?:single|album|radio|original|full|long|short|extended|special|stereo|mono|club|dance|nite|night|main|maxi)\\b.*\\b(?:version|edit|mix)\\b',
+  '\\b(?:7|12)\\s*(?:"|”|\'\'|inch|zoll).*(?:version|edit|mix)\\b',
+  '\\bfrom\\b.*\\b(?:soundtrack|movie|film)\\b|\\bfrom\\s+["“„«‘]',
+  '\\b(?:19[3-9]|20[0-4])\\d\\b|^\\s*(?:single|tm|ep)\\s*$',
+].join('|'), 'i');
+
+function titelSauber(t) {
+  let r = t, vorher;
+  do {
+    vorher = r;
+    r = r.replace(/\s*[([{]([^()[\]{}]*)[)\]}]/g, (ganz, innen) => (!innen.trim() || MUELL.test(innen) ? '' : ganz));
+  } while (r !== vorher);
+  r = r
+    .replace(/\s*[([{]\s*$/, '')
+    .replace(/\s+[-–—]\s+[^-–—]*(?:remaster|single version|radio edit|album version|stereo mix|mono|original mix|\bedit\b|from ["“„]).*$/i, '')
+    .replace(/\s*[-–—~|]\s*(?:official|offizielle\w*)\b.*$/i, '')
+    .replace(/\s+(?:official|offizielles)\s+(?:music\s+|musik)?(?:video|audio)\b.*$/i, '')
+    .replace(/\s+(?:with\s+|w\/\s*|mit\s+)?(?:lyrics?|songtext)(?:\s+(?:video|on screen))?(?:\s+h[dq])?$/i, '')
+    .replace(/\s+(?:m\/?v|h[dq]|4k|1080p|720p)$/i, '')
+    .replace(/^["“„«]([^"“”„«»]{2,})["”“»]\s+(?:from|on|aus|live|at|in|official|lyric|video|audio)\b.*$/i, '$1')
+    .replace(/^["“”„«»'](.+)["“”„«»']$/, '$1')
+    .replace(/\s{2,}/g, ' ').trim();
+  return r || t.trim();
+}
+function kanalSauber(k) {
+  return k.replace(/ - Topic$/, '').replace(/VEVO$/i, '').replace(/\b(?:official|offiziell|music|musik|channel|tv)\b/gi, '')
+    .replace(/([a-zäöü])([A-ZÄÖÜ])/g, '$1 $2').replace(/\s{2,}/g, ' ').trim() || k;
+}
+/** Zierschrift in normale Buchstaben wandeln, Emojis samt Anhang abschneiden. */
+function klartext(t) {
+  if (/[\u{1D400}-\u{1D7FF}\uFF01-\uFF5E]/u.test(t)) t = t.normalize('NFKC');
+  const zier = /[♩♪♫♬★☆⭐❤♥♡►▶\u{1F300}-\u{1FAFF}]/u, wo = t.search(zier), vorn = wo < 0 ? '' : t.slice(0, wo);
+  if (/[\p{L}\p{N}].{3}/u.test(vorn) && (TRENNER.test(vorn) || !TRENNER.test(t))) t = vorn;
+  return t.replace(/[♩♪♫♬★☆⭐❤♥♡►▶\uFE0F\u{1F300}-\u{1FAFF}]/gu, ' ').replace(/\s+/g, ' ').trim();
+}
+const TRENNER = /^(.+?)(?:\s+[-–—~]\s*|\s*[-–—~]\s+)(.+)$/;
+/** Zerlegt einen YouTube-Titel in [Interpret, Titel, geraten]. */
+function teileTitel(titel, kanal = '') {
+  const t = klartext(titel), vomKanal = kanalSauber(kanal);
+  if (/ - Topic$/.test(kanal)) return /^(?:release|various artists) - topic$/i.test(kanal) ? ['', titelSauber(t), true] : [vomKanal, titelSauber(t), false];
+  let m = t.replace(/\s*[|｜].*$/, '').match(TRENNER);
+  if (m) {
+    let rest = m[2], n;
+    while ((n = rest.match(TRENNER)) && norm(n[1]) === norm(m[1])) rest = n[2];       // „Beatles - Beatles - Hey Jude“
+    const links = titelSauber(m[1]), rechts = titelSauber(rest), wer = norm(vomKanal);
+    // „Titel – Interpret“ statt „Interpret – Titel“: der Kanalname verrät es
+    return wer && norm(rechts) === wer && norm(links) !== wer ? [rechts, links, false] : [links, rechts, false];
+  }
+  m = t.match(/^(.+?)\s*[|｜]\s*(.+?)(?:\s*[|｜].*)?$/);
+  if (m) return [m[1].trim(), titelSauber(m[2]), false];
+  m = t.match(/^(.+?)\s*[:,]?\s*["“„«](.+?)["”“»]/);
+  if (m) return [m[1].trim(), titelSauber(m[2]), false];
+  const echt = /vevo$|official|offiziell/i.test(kanal) || norm(t).includes(norm(vomKanal));
+  m = !echt && t.match(/^(.{2,40}?):\s+(.+)$/);
+  if (m) return [m[1].trim(), titelSauber(m[2]), true];
+  return [vomKanal, titelSauber(t), !echt];
+}
+const jahrIm = (t) => +(String(t).match(/[([](19[3-9]\d|20[0-4]\d)[)\]]/)?.[1] || 0);
+
+/* ---------- Jahre suchen: Vergleichen ---------- */
+
+const norm = (t) => {
+  const grund = (x) => x.replace(/ß/g, 'ss').replace(/&/g, ' and ').replace(/in[g'’](?!\p{L})/gu, 'in').replace(/[^\p{L}\p{N}]+/gu, '');
+  const klein = String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return grund(klein.replace(/\(.*?\)|\[.*?\]/g, '').replace(/\s[-–—]\s.*$/, '')) || grund(klein);
+};
+const kern = (t) => norm(String(t).trim().replace(/^(?:the|die|der|das)\s+(?=\S)/i, ''));
+const ersterName = (wer) => wer.split(/\s*(?:,|;|&|\/|\bfeat\b\.?|\bft\b\.?|\bfeaturing\b|\bx\b|\bvs\b\.?|\bund\b|\band\b|\bwith\b|\bmit\b)\s*/i).find((x) => x.length > 1) || wer;
+const reinerTitel = (was) => was.replace(/\s*[([](?:feat|ft|with|mit)\b.*?[)\]]/gi, '').replace(/\s+(?:feat|ft)\.?\s.*$/i, '').trim();
+const JETZT = new Date().getFullYear();
+const echtesJahr = (j) => j > 1900 && j <= JETZT + 1;
+const aeltestes = (jahre) => { const l = jahre.filter(echtesJahr); return l.length ? Math.min(...l) : 0; };
+/** Das häufigste Jahr. Einzelne falsch datierte Sampler fallen so nicht ins Gewicht. */
+function haeufigstes(jahre) {
+  const n = {};
+  for (const j of jahre.filter(echtesJahr)) n[j] = (n[j] || 0) + 1;
+  return +(Object.entries(n).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] || 0);
+}
+/** Sind zwei Interpreten dieselben? „Queen“ passt zu „Queen & David Bowie“. */
+function gleicheLeute(a, b) {
+  const [x, y] = [a, b].map((n) => kern(ersterName(n || '')));
+  if (!x || !y) return false;
+  return Math.min(x.length, y.length) < 3 ? x === y : kern(a).includes(y) || kern(b).includes(x);
+}
+
+/* ---------- Jahre suchen: Wikipedia ---------- */
+
+const suchtext = (t) => t.replace(/[([{][^)\]}]*[)\]}]/g, ' ').replace(/["“”„«»~:;,/\\|?*+–—-]+/g, ' ')
+  .replace(/(^|\s)[^\p{L}\p{N}]+/gu, '$1').replace(/\s+/g, ' ').trim();
+
+/** Hält Abstand zwischen Anfragen an denselben Dienst. */
+const frei = {};
+async function abstand(dienst, ms) {
+  const jetzt = Date.now(), start = Math.max(jetzt, frei[dienst] || 0);
+  frei[dienst] = start + ms;
+  if (start > jetzt) await warte(start - jetzt);
+}
+async function wikiAbfrage(sprache, was) {
+  let j;
+  for (let versuch = 1; !j; versuch++) {
+    await abstand('wiki', 260);                                    // schneller antwortet Wikipedia mit 429
+    try { j = await hole(`https://${sprache}.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&origin=*&prop=revisions&rvprop=content&rvslots=main&${was}`); }
+    catch (e) { if (versuch > 3) throw e; frei.wiki = Date.now() + (e.pause || 2 * versuch) * 1000; }
+  }
+  return (j.query?.pages || []).sort((a, b) => a.index - b.index).map((p) => ({
+    nr: p.pageid,
+    titel: p.title.replace(/\s*\([^)]*\)$/, (k) => (/song|lied|single|album|titel|musik|version/i.test(k) ? '' : k)),
+    boxen: infoboxen(p.revisions?.[0]?.slots?.main?.content || ''),
+  }));
+}
+const ohneWiki = (t) => t.replace(/<!--[\s\S]*?-->/g, '').replace(/<ref[^>]*\/>|<ref[\s\S]*?<\/ref>/gi, '').replace(/<br\s*\/?>/gi, ', ')
+  .replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1').replace(/'''?/g, '').replace(/\{\{(?:hlist|ubl|flatlist|plainlist|unbulleted list)\s*\|/gi, '')
+  .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ');
+/** Holt Interpret und Veröffentlichung aus allen Musik-Infoboxen eines Artikels. */
+function infoboxen(text) {
+  const liste = [];
+  const start = /\{\{\s*infobox[^|{}]*/gi;
+  for (let m; (m = start.exec(text));) {
+    const felder = {};
+    let tiefe = 0, i = m.index, feld = '';
+    const fertig = () => { const p = feld.indexOf('='); if (p > 0) felder[feld.slice(0, p).trim().toLowerCase()] ??= ohneWiki(feld.slice(p + 1)).trim(); feld = ''; };
+    for (; i < text.length; i++) {
+      const zwei = text.substr(i, 2);
+      if (zwei === '{{' || zwei === '[[') { tiefe++; feld += zwei; i++; }
+      else if (zwei === '}}' || zwei === ']]') { tiefe--; i++; if (!tiefe) break; feld += zwei; }
+      else if (text[i] === '|' && tiefe === 1) fertig();
+      else feld += text[i];
+    }
+    fertig();
+    start.lastIndex = Math.max(start.lastIndex, i);
+    const nimm = (muster) => Object.entries(felder).find(([k, v]) => muster.test(k) && v)?.[1] || '';
+    const wer = nimm(/^(?:artist|interpret(?:en|in)?|musiker|künstler)$/).replace(/\{\{[^|}]*\||\}\}/g, '').replace(/\s*\|\s*/g, ', ').replace(/\s+/g, ' ').trim().replace(/^the /, 'The ');
+    const wann = nimm(/^(?:released?|veröffentlichung(?:sdatum)?|veröffentlicht|erscheinungsdatum|jahr)$/);
+    const jahre = (t) => aeltestes([...t.matchAll(/(?:^|\D)(\d{4})(?!\d)/g)].map((x) => +x[1]));
+    if (wer) liste.push({ wer, name: nimm(/^(?:name|titel|title)$/).replace(/\{\{[^|}]*\||\}\}/g, '').trim(), album: /album/i.test(m[0]), jahr: jahre(wann) });
+    for (let n = 1; felder['coverversion' + n]; n++) liste.push({ wer: felder['coverversion' + n], cover: true, jahr: jahre(felder['jahr' + n] || '') });
+  }
+  return liste;
+}
+/** Sucht den Song in den Artikeln und rückt dabei vertauschte oder verrutschte Angaben gerade. */
+async function deuteSeiten(s, seiten, sprache) {
+  // Steht der Song schon vorher auf einem gleichnamigen Album, zählt das Album.
+  const passend = (wer, was, liste = seiten) => liste.flatMap((p) => p.boxen
+    .filter((b) => b.jahr && (kern(p.titel) === kern(was) || (b.name && kern(b.name) === kern(was)) || (b.cover && kern(was).length > 5 && norm(b.wer.replace(/[()]/g, ' ')).includes(kern(was)))) && gleicheLeute(b.wer, wer))
+    .map((b) => ({ ...b, titel: kern(p.titel) === kern(was) ? p.titel : b.name || was })));
+  const fruehestes = (l) => aeltestes(l.map((b) => b.jahr));
+  const was = reinerTitel(s.was);
+  let da = s.wer ? passend(s.wer, was) : [];
+  if (da.length) {
+    if (s.geraten === true) s.geraten = false;              // 2 heißt: Interpret aus Wikipedia geraten, das bestätigst du
+    const schreie = (t) => /\p{L}{3}/u.test(t) && (t === t.toUpperCase() || t === t.toLowerCase());
+    if (s.roh && schreie(s.was)) s.was = da[0].titel;
+    if (s.roh && schreie(s.wer) && !da[0].cover && kern(da[0].wer) === kern(s.wer)) s.wer = da[0].wer;
+    return fruehestes(da);
+  }
+  if (s.roh) {
+    da = s.wer ? passend(was, s.wer) : [];
+    if (da.length) { [s.wer, s.was] = [s.was, s.wer]; s.geraten = false; return fruehestes(da); }
+    // Stehen Titel und Interpret irgendwo im Videotitel?
+    const glatt = (t) => norm(t.replace(/[-–—()[\]]/g, ' ')), ganz = glatt(ohneMuell(s.roh));
+    const funde = seiten.flatMap((p) => p.boxen.filter((b) => b.jahr && !b.album && !b.cover).slice(0, 1).map((b) => ({ ...b, titel: p.titel, n: kern(ersterName(b.wer)),
+        t: [p.titel, p.titel.match(/\(([^)]+)\)/)?.[1] || ''].map(kern).find((x) => x.length > 2 && ganz.includes(x)) || '' })))
+      .filter((b) => b.t.length > 2 && b.n.length > 2 && b.t !== b.n && ganz.includes(b.t) && ganz.replace(b.t, '').includes(b.n)
+        && ganz.length - b.t.length - b.n.length <= Math.max(16, (b.t.length + b.n.length) / 2))
+      .sort((a, b) => b.t.length - a.t.length);
+    if (funde.length) { s.wer = funde[0].wer; s.was = funde[0].titel; s.geraten = false; return funde[0].jahr; }
+    if (s.geraten === true) {
+      const p = seiten.find((x) => kern(x.titel) === kern(was) && x.boxen.some((b) => b.jahr && !b.album && !b.cover));
+      if (p) { const b = p.boxen.find((x) => x.jahr && !x.album && !x.cover); s.wer = b.wer; s.geraten = 2; return b.jahr; }
+    }
+  }
+  // Coverversionen haben ihre eigene Infobox weiter unten im Artikel.
+  const seite = s.wer && s.geraten !== true && seiten.find((p) => kern(p.titel) === kern(was));
+  if (seite) return fruehestes(passend(s.wer, was, await wikiAbfrage(sprache, 'pageids=' + seite.nr)));
+  return 0;
+}
+/** Videotitel ohne Füllwörter wie „Lyrics“, „Live“ oder Jahreszahlen. */
+const ohneMuell = (t) => titelSauber(klartext(t)).replace(/\b(?:lyrics?|videos?|official|audio|h[dq]|4k|remaster(?:ed)?|live|full|vinyl|lp|songtext|19\d\d|20\d\d)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+async function jahrWiki(s, sprache) {
+  const zusatz = sprache === 'en' ? ' song' : '', was = reinerTitel(s.was);
+  const fragen = [suchtext(s.geraten === true || !s.wer ? was : `${was} ${ersterName(s.wer)}`)];
+  if (s.roh && !/ - Topic$/.test(s.kanal || '')) fragen.push(suchtext(ohneMuell(s.roh)));
+  for (const f of new Set(fragen)) {
+    if (!f) continue;
+    const jahr = await deuteSeiten(s, await wikiAbfrage(sprache, 'rvsection=0&generator=search&gsrlimit=4&gsrsearch=' + encodeURIComponent(f + zusatz)), sprache);
+    if (jahr) return jahr;
+  }
+  return 0;
+}
+
+/* ---------- Jahre suchen: Apple Music und MusicBrainz ---------- */
+
+async function jahrApple(s) {
+  const wer = ersterName(s.wer), was = reinerTitel(s.was);
+  const j = await hole('https://itunes.apple.com/search?country=de&media=music&entity=song&limit=200&term=' + encodeURIComponent(`${wer} ${was}`.trim()));
+  const treffer = j.results.filter((x) => x.releaseDate && kern(x.trackName || '') === kern(was) && (!wer || gleicheLeute(x.artistName, s.wer)));
+  if (!s.wer && treffer[0]) { s.wer = treffer[0].artistName; s.geraten = 2; }
+  else if (treffer.length && s.geraten === true) s.geraten = false;       // der Kanal heißt wie der Interpret
+  return haeufigstes(treffer.map((x) => +x.releaseDate.slice(0, 4)));
+}
+async function jahrMB(s) {
+  if (!s.wer) return 0;
+  const wer = ersterName(s.wer), was = reinerTitel(s.was), zitat = (t) => `"${t.replace(/["\\]/g, ' ')}"`;
+  const j = await hole('https://musicbrainz.org/ws/2/recording?fmt=json&limit=100&query=' + encodeURIComponent(`recording:${zitat(was)} AND artist:${zitat(wer)}`));
+  return aeltestes(j.recordings
+    .filter((x) => x['first-release-date'] && kern(x.title) === kern(was) && gleicheLeute((x['artist-credit'] || []).map((a) => a.name).join(' & '), s.wer))
+    .map((x) => +x['first-release-date'].slice(0, 4)));
+}
+
+/* Discogs kennt auch seltene Songs, antwortet aber nur mit eigenem Token. Der liegt allein in diesem Browser. */
+const discogsToken = () => speicher.lies('discogs', '');
+async function jahrDiscogs(s) {
+  if (!s.wer) return 0;
+  const was = reinerTitel(s.was);
+  for (const art of ['master', 'release']) {
+    const j = await hole(`https://api.discogs.com/database/search?type=${art}&sort=year&sort_order=asc&per_page=100&artist=${encodeURIComponent(ersterName(s.wer))}&track=${encodeURIComponent(suchtext(was) || was)}&token=${encodeURIComponent(discogsToken())}`);
+    const eigene = (j.results || []).map((x) => ({ jahr: +x.year || 0, wer: x.title.split(' - ')[0], name: x.title.split(' - ').slice(1).join(' ') })).filter((x) => gleicheLeute(x.wer, s.wer));
+    const alle = aeltestes(eigene.map((x) => x.jahr)), single = aeltestes(eigene.filter((x) => kern(x.name).includes(kern(was))).map((x) => x.jahr));
+    // Discogs sucht unscharf. Ein viel älteres Album enthält meist nur einen ähnlichen Titel.
+    if (alle) return single && alle < single - 2 ? single : alle;
+  }
+  return 0;
+}
+
+/* ---------- Jahre suchen: Entscheiden ---------- */
+
+/** Sicher ist ein Jahr, wenn zwei Quellen es nennen. Nennt es nur Wikipedia oder nur Discogs,
+    dürfen die übrigen Quellen höchstens das Folgejahr kennen. So fallen auch Fehler in Wikipedia auf. */
+function bewerteJahr(s) {
+  if (s.fest) return;
+  const { v, w, d, a, m, s: spotify, t } = s.k, zahl = new Map();
+  for (const j of [v, w, d, a, m, t, spotify === a ? 0 : spotify]) if (j) zahl.set(j, (zahl.get(j) || 0) + 1);   // Spotify und Apple haben dieselben Plattenfirmen-Daten
+  const doppelt = [...zahl].filter(([, n]) => n > 1).sort((x, y) => y[1] - x[1] || x[0] - y[0])[0]?.[0] || 0;
+  const wiki = aeltestes([v, w].filter(Boolean)), haupt = wiki || d || 0;
+  if (haupt && (!doppelt || haupt < doppelt)) {
+    const andere = [wiki ? d : null, a, m].filter((j) => j != null);
+    s.jahr = haupt;
+    s.sicher = !(v && w) && andere.length > 0 && andere.every((j) => !j || j === haupt || j === haupt + 1);
+  } else {
+    s.jahr = doppelt || a || m || t || spotify || '';
+    s.sicher = !!doppelt;
+  }
+  if (/\b(?:remix|rmx)\b/i.test(s.was)) s.sicher = false;           // Original oder Remix? Das entscheidest du.
+}
+
+/** Fragt erst Wikipedia. Nur Songs, die danach offen sind, gehen an die übrigen Quellen. */
+async function jahresLauf(liste, weiter, neu) {
+  const quellen = [['a', jahrApple, 700, 3200], ['m', jahrMB, 1100, 1500]];
+  if (discogsToken()) quellen.unshift(['d', jahrDiscogs, 1100, 3000]);
+  const rest = [...liste], offen = [], gesamt = liste.length * (1 + quellen.length), stumm = {};
+  let fertig = 0, wikiLaeuft = true;
+  const melde = (s, n) => { bewerteJahr(s); fertig += n; neu(s, fertig / gesamt); };
+  const wiki = async () => {
+    for (let s; weiter() && (s = rest.shift());) {
+      for (const [q, sprache] of [['v', 'de'], ['w', 'en']]) {
+        if (s.k[q] != null || !weiter()) continue;
+        try { s.k[q] = await jahrWiki(s, sprache); } catch { s.k[q] = null; }
+      }
+      bewerteJahr(s);
+      if (s.sicher) melde(s, 1 + quellen.length); else { offen.push(s); melde(s, 1); }
+    }
+  };
+  const spur = async ([q, frage, takt, bremse]) => {
+    let pech = 0, gut = 0;
+    for (let i = 0; weiter();) {
+      if (i >= offen.length) { if (!wikiLaeuft) break; await warte(120); continue; }
+      const s = offen[i++];
+      if (s.k[q] == null && !s.fest && !s.sicher && pech < 9) {
+        for (let versuch = 1; versuch < 5 && weiter() && s.k[q] == null && pech < 9; versuch++) {
+          try { s.k[q] = await frage(s); pech = 0; gut++; }
+          catch (e) {
+            if (e.status === 401) { pech = 99; break; }
+            pech++; takt = Math.max(takt, bremse); await warte(1500 * versuch);
+          }
+        }
+        if (s.k[q] == null) s.k[q] = null;
+        await warte(takt);
+      }
+      melde(s, 1);
+    }
+    if (pech && !gut) stumm[q] = pech === 99 ? 'abgelehnt' : 'still';
+  };
+  await Promise.all([Promise.all([wiki(), wiki()]).finally(() => { wikiLaeuft = false; }), ...quellen.map(spur)]);
+  return stumm;
+}
 
 /* ---------- Song-Kennungen ---------- */
 
@@ -526,34 +825,52 @@ const wach = {
 };
 
 /* YouTube und Spotify melden den Titel an die Mediensteuerung (Benachrichtigung, Sperrbildschirm).
-   Chrome zeigt dort die oberste Seite, solange sie selbst etwas abspielt. Hier ist das eine Datei
-   mit Stille. Sie läuft auch in der Pause weiter, sonst taucht der Titel dann doch auf. */
+   Diese Seite meldet deshalb selbst etwas und spielt dazu einen unhörbaren Ton, auch in der Pause.
+   Chrome zeigt immer die oberste Seite, die etwas abspielt. Dort genügt reine Stille.
+   Firefox zeigt, wer zuletzt hörbar wurde. Zwei sehr leise Gleichtöne im Wechsel holen die Anzeige zurück. */
 const maske = {
-  ton: null,
-  moeglich: 'mediaSession' in navigator && 'MediaMetadata' in window && /Chrom(e|ium)\//.test(navigator.userAgent),
-  stille() {
-    const rate = 8000, n = rate * 10, b = new Uint8Array(44 + n).fill(128), v = new DataView(b.buffer);
-    const text = (o, s) => { for (let i = 0; i < s.length; i++) b[o + i] = s.charCodeAt(i); };
-    text(0, 'RIFF'); v.setUint32(4, 36 + n, true); text(8, 'WAVEfmt ');
+  toene: null, dran: 0, takt: 0,
+  fuchs: /Firefox\//.test(navigator.userAgent),
+  moeglich: 'mediaSession' in navigator && 'MediaMetadata' in window && /(?:Chrom(?:e|ium)|Firefox)\//.test(navigator.userAgent),
+  datei(pegel) {
+    const rate = 8000, n = rate * 10, v = new DataView(new ArrayBuffer(44 + n * 2));
+    const text = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    text(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); text(8, 'WAVEfmt ');
     v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-    v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
-    text(36, 'data'); v.setUint32(40, n, true);
-    return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    text(36, 'data'); v.setUint32(40, n * 2, true);
+    if (pegel) for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, pegel, true);
+    return URL.createObjectURL(new Blob([v.buffer], { type: 'audio/wav' }));
   },
   an() {
     if (!this.moeglich) return;
-    if (!this.ton) {
-      this.ton = new Audio(this.stille());
-      this.ton.loop = true;
+    if (!this.toene) {
+      const url = this.datei(this.fuchs ? 33 : 0);                 // 33 von 32768, also 60 dB unter voller Lautstärke
+      this.toene = (this.fuchs ? [0, 1] : [0]).map(() => Object.assign(new Audio(url), { loop: true }));
       const umschalten = () => { if (deck.ref) deck.laeuftGerade ? deck.motor.pause() : deck.motor.spiele(); };
       navigator.mediaSession.setActionHandler('play', umschalten);
       navigator.mediaSession.setActionHandler('pause', umschalten);
     }
     navigator.mediaSession.metadata = new MediaMetadata({ title: 'Welcher Song ist das?', artist: 'Plattenkiste' });
-    this.ton.play().catch(() => {});
+    this.toene[this.dran].play().catch(() => {});
   },
-  stand(laeuft) { if (this.ton) navigator.mediaSession.playbackState = laeuft ? 'playing' : 'paused'; },
-  aus() { this.ton?.pause(); },
+  wechsle() {
+    const alt = this.toene[this.dran], neu = this.toene[this.dran ^= 1];
+    neu.currentTime = 0;
+    neu.play().then(() => setTimeout(() => { if (this.toene[this.dran] === neu) alt.pause(); }, 120)).catch(() => {});
+  },
+  stand(laeuft) {
+    if (!this.toene) return;
+    navigator.mediaSession.playbackState = laeuft ? 'playing' : 'paused';
+    if (!this.fuchs || laeuft === !!this.takt) return;
+    clearTimeout(this.takt);
+    this.takt = 0;
+    // Zu Beginn dicht hintereinander, weil der Song erst kurz nach der Meldung „läuft“ hörbar wird.
+    let n = 0;
+    const weiter = () => { this.takt = setTimeout(() => { this.wechsle(); weiter(); }, n++ < 10 ? 250 : 700); };
+    if (laeuft) weiter();
+  },
+  aus() { this.stand(false); this.toene?.forEach((t) => t.pause()); },
 };
 
 /* ---------- Kamera ---------- */
@@ -643,25 +960,19 @@ function starteKarte(ref) {
 
 /* ---------- Songliste ---------- */
 
-/* Ein Song: { src, id, start, wer, was, jahr, fest, sicher, sperre, geraten, k }
-   k sammelt Jahres-Vorschläge: a Apple Music, m MusicBrainz, s Spotify-Album, t YouTube-Titel. */
+/* Ein Song: { src, id, start, wer, was, jahr, fest, sicher, sperre, geraten, roh, kanal, k }
+   roh ist der Titel auf YouTube. Er bleibt leer, sobald du Interpret oder Titel selbst änderst.
+   k sammelt die Jahre der Quellen: v Wikipedia, w Wikipedia (englisch), d Discogs, a Apple Music, m MusicBrainz, s Spotify-Album, t YouTube-Titel. */
 let songs = speicher.lies('songs', []);
-const QUELLE = { a: 'Apple Music', m: 'MusicBrainz', s: 'Spotify-Album', t: 'YouTube-Titel' };
+const QUELLE = { v: 'Wikipedia', w: 'Wikipedia engl.', d: 'Discogs', a: 'Apple Music', m: 'MusicBrainz', s: 'Spotify-Album', t: 'YouTube-Titel' };
+// Listen aus der ersten Fassung: Apple zählte dort das früheste statt das häufigste Jahr.
+for (const s of songs) if (s.k.v === undefined) delete s.k.a;
 let merker = 0;
 function sichere() {
   clearTimeout(merker);
   merker = setTimeout(() => speicher.schreib('songs', songs), 250);
 }
 
-function bewerteJahr(s) {
-  if (s.fest) return;
-  const werte = Object.values(s.k).filter(Boolean);
-  const zahl = (j) => werte.filter((x) => x === j).length;
-  const doppelt = werte.filter((j) => zahl(j) > 1).sort()[0] || 0;
-  const min = werte.length ? Math.min(...werte) : 0;
-  s.jahr = s.k.a || doppelt || min || '';
-  s.sicher = s.k.a ? zahl(s.k.a) > 1 : !!doppelt && doppelt === min;
-}
 /** Was vor dem Druck noch fehlt. */
 function luecken(s) {
   const l = [];
@@ -676,46 +987,11 @@ function luecken(s) {
 }
 const druckbar = (s) => !!(s.id && s.wer && s.was && s.jahr && !s.sperre);
 
-/* ---------- Titel säubern ---------- */
-
-const MUELL = /offici|offizi|oficial|video|videoclip|\baudio\b|lyric|visuali[sz]er|remaster|\bh[dq]\b|\b[48]k\b|\buhd\b|\bm\/?v\b|explicit|\b(?:single|album|radio|original|full|long|short|extended|stereo|mono)\s+(?:version|edit|mix)\b|\bfrom\b.*\b(?:soundtrack|movie|film)\b|\b(?:19[3-9]|20[0-4])\d\b|\bclip\b/i;
-function titelSauber(t) {
-  return t
-    .replace(/\s*[([{]([^()[\]{}]*)[)\]}]/g, (ganz, innen) => (MUELL.test(innen) ? '' : ganz))
-    .replace(/\s+[-–—]\s+[^-–—]*(?:remaster|single version|radio edit|album version|stereo mix|mono|original mix|\bedit\b|from ["“„]).*$/i, '')
-    .replace(/\s+(?:official|offizielles)\s+(?:music\s+|musik)?(?:video|audio)\b.*$/i, '')
-    .replace(/\s+m\/?v$/i, '')
-    .replace(/^["“”„«»'](.+)["“”„«»']$/, '$1')
-    .replace(/\s{2,}/g, ' ').trim();
-}
-function kanalSauber(k) {
-  return k.replace(/ - Topic$/, '').replace(/VEVO$/, '').replace(/\b(?:official|offiziell|music|musik|channel|tv)\b/gi, '')
-    .replace(/([a-zäöü])([A-ZÄÖÜ])/g, '$1 $2').replace(/\s{2,}/g, ' ').trim() || k;
-}
-/** Zerlegt einen YouTube-Titel in Interpret und Titel. */
-function teileTitel(titel, kanal = '') {
-  let t = titel.replace(/\s+/g, ' ').trim();
-  if (/ - Topic$/.test(kanal)) return [kanalSauber(kanal), titelSauber(t)];
-  const strich = /^(.+?)\s+[-–—]\s+(.+)$/;
-  let m = t.replace(/\s*[|｜].*$/, '').match(strich);
-  if (m) {
-    const links = titelSauber(m[1]), rechts = titelSauber(m[2]), wer = norm(kanalSauber(kanal));
-    // „Titel – Interpret“ statt „Interpret – Titel“: der Kanalname verrät es
-    return wer && norm(rechts) === wer && norm(links) !== wer ? [rechts, links] : [links, rechts];
-  }
-  m = t.match(/^(.+?)\s*[|｜]\s*(.+?)(?:\s*[|｜].*)?$/);
-  if (m) return [m[1].trim(), titelSauber(m[2])];
-  m = t.match(/^(.+?)\s*[:,]?\s*["“„«](.+?)["”“»]/);
-  if (m) return [m[1].trim(), titelSauber(m[2])];
-  return [kanalSauber(kanal), titelSauber(t)];
-}
-const jahrIm = (t) => +(String(t).match(/[([](19[3-9]\d|20[0-4]\d)[)\]]/)?.[1] || 0);
-
 /* ---------- Einlesen ---------- */
 
 async function hole(url) {
   const r = await fetch(url);
-  if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status, pause: +r.headers.get('retry-after') || 0 });
   return r.json();
 }
 async function jeweils(liste, zugleich, tu) {
@@ -734,15 +1010,23 @@ async function hilfsPlayer(optionen, tu) {
   try { return await tu((ereignisse) => new YT.Player(platz, { width: 200, height: 200, ...optionen, events: ereignisse })); }
   finally { box.remove(); }
 }
-/** Liest die Video-IDs einer YouTube-Playlist über den Player aus, ganz ohne API-Key. */
-const holeYTListe = (list) => hilfsPlayer({ playerVars: { listType: 'playlist', list, playsinline: 1 } }, (neu) => new Promise((ok, nein) => {
-  const schau = () => { const a = p.getPlaylist?.(); if (a?.length) ok([...a]); return a?.length; };
-  const p = neu({
-    onReady: async () => { for (let i = 0; i < 40; i++) { if (schau()) return; await warte(150); } nein(new Error('leer')); },
-    onError: async () => { await warte(600); if (!schau()) nein(new Error('leer')); },
+/** Liest die Video-IDs einer YouTube-Playlist über den Player aus, ganz ohne API-Key.
+    Ist das Video am Einstieg gesperrt, bleibt die Antwort leer. Dann klappt es ein paar Plätze weiter hinten. */
+const holeYTListe = (list) => hilfsPlayer({ playerVars: { playsinline: 1 } }, async (neu) => {
+  const p = await new Promise((ok, nein) => {
+    const x = neu({ onReady: () => ok(x) });
+    setTimeout(() => nein(new Error('Zeit')), 15000);
   });
-  setTimeout(() => nein(new Error('Zeit')), 15000);
-}));
+  for (const index of [0, 1, 3, 7, 15]) {
+    p.cuePlaylist({ listType: 'playlist', list, index });
+    for (let i = 0; i < (index ? 10 : 20); i++) {
+      await warte(150);
+      const ids = p.getPlaylist?.();
+      if (ids?.length) return [...ids];
+    }
+  }
+  throw new Error('leer');
+});
 
 /** Spielt jedes Video stumm an. Nur so fallen Ländersperren auf, die Titelabfrage meldet sie nicht. */
 const pruefung = { an: false };
@@ -807,13 +1091,23 @@ async function ergaenze(s) {
   try {
     const j = await hole(seite + encodeURIComponent(s.src === 'y' ? 'https://www.youtube.com/watch?v=' + s.id : refLink(s)));
     if (s.src === 'y') {
-      const [wer, was] = teileTitel(j.title || '', j.author_name || '');
+      const [wer, was, geraten] = teileTitel(j.title || '', j.author_name || '');
+      if (!s.wer && !s.was) { s.roh = j.title || ''; s.kanal = j.author_name || ''; s.geraten = geraten; }
       s.wer ||= wer; s.was ||= was;
       if (jahrIm(j.title)) s.k.t = jahrIm(j.title);
     } else s.was ||= titelSauber(j.title || '');
   } catch (e) {
     if (s.src === 'y' && [400, 401, 403, 404].includes(e.status)) s.sperre = e.status === 401 ? 'Einbetten gesperrt' : 'Video nicht verfügbar';
   }
+}
+
+/** Holt bei Listen aus der ersten Fassung den YouTube-Titel nach, solange niemand Interpret und Titel geändert hat. */
+async function merkeRoh(s) {
+  const neu = { ...leer(s), id: s.id };
+  await ergaenze(neu);
+  const alt = [s.wer, s.was].map(norm).join();
+  s.roh = '';
+  if (neu.roh && [neu.wer, neu.was].map(norm).join() === alt) { s.roh = neu.roh; s.kanal = neu.kanal; }
 }
 
 function leseCSV(text) {
@@ -917,33 +1211,10 @@ async function leseEin(text) {
   } finally { $('einlesen').disabled = false; }
 }
 
-/* ---------- Jahre suchen ---------- */
-
-const norm = (t) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-  .replace(/\(.*?\)|\[.*?\]/g, '').replace(/\s[-–—]\s.*$/, '').replace(/ß/g, 'ss').replace(/[^\p{L}\p{N}]+/gu, '');
-const ersterName = (wer) => wer.split(/\s*(?:,|;|&|\/|\bfeat\b\.?|\bft\b\.?|\bfeaturing\b|\bx\b|\bvs\b\.?|\bund\b|\band\b|\bwith\b)\s*/i)[0] || wer;
-const reinerTitel = (was) => was.replace(/\s*[([](?:feat|ft|with|mit)\b.*?[)\]]/gi, '').replace(/\s+(?:feat|ft)\.?\s.*$/i, '').trim();
-const aeltestes = (jahre) => { const l = jahre.filter((j) => j > 1900 && j <= new Date().getFullYear() + 1); return l.length ? Math.min(...l) : 0; };
-
-async function jahrApple(s) {
-  const wer = ersterName(s.wer), was = reinerTitel(s.was);
-  const j = await hole('https://itunes.apple.com/search?country=de&media=music&entity=song&limit=50&term=' + encodeURIComponent(`${wer} ${was}`.trim()));
-  const treffer = j.results.filter((x) => x.releaseDate && norm(x.trackName || '') === norm(was) && (!wer || norm(x.artistName || '').includes(norm(wer))));
-  if (!s.wer && treffer[0]) { s.wer = treffer[0].artistName; s.geraten = true; }
-  return aeltestes(treffer.map((x) => +x.releaseDate.slice(0, 4)));
-}
-async function jahrMB(s) {
-  if (!s.wer) return 0;
-  const wer = ersterName(s.wer), was = reinerTitel(s.was), zitat = (t) => `"${t.replace(/["\\]/g, ' ')}"`;
-  const j = await hole('https://musicbrainz.org/ws/2/recording?fmt=json&limit=100&query=' + encodeURIComponent(`recording:${zitat(was)} AND artist:${zitat(wer)}`));
-  return aeltestes(j.recordings
-    .filter((x) => x['first-release-date'] && norm(x.title) === norm(was) && norm((x['artist-credit'] || []).map((a) => a.name).join(' ')).includes(norm(wer)))
-    .map((x) => +x['first-release-date'].slice(0, 4)));
-}
+/* ---------- Jahre suchen: Ablauf auf der Seite ---------- */
 
 const suche = { an: false, schlange: [] };
-const ungesucht = (s) => s.was && !s.fest && (s.k.a == null || s.k.m == null);
-/** Zwei Spuren nebeneinander, weil Apple und MusicBrainz eigene Tempolimits haben. */
+const ungesucht = (s) => s.was && !s.fest && (s.k.v == null || s.k.w == null || (!s.sicher && (s.k.a == null || s.k.m == null || (discogsToken() && s.k.d == null))));
 async function sucheJahre(auswahl = songs) {
   suche.schlange.push(...auswahl.filter(ungesucht));   // läuft schon eine Suche, kommen die Songs danach dran
   if (suche.an || !suche.schlange.length) return malStand();
@@ -952,30 +1223,16 @@ async function sucheJahre(auswahl = songs) {
   $('suchen').textContent = 'Suche anhalten';
   while (suche.an && suche.schlange.length) {
     const liste = [...new Set(suche.schlange.splice(0))];
-    let fertig = 0;
-    const spur = async (quelle, frage, takt, bremse) => {
-      let pech = 0;
-      for (const s of liste) {
-        if (!suche.an || pech > 8) return;
-        if (s.k[quelle] == null && songs.includes(s)) {
-          let jahr = null;
-          for (let versuch = 1; versuch < 5 && suche.an && jahr === null; versuch++) {
-            try { jahr = await frage(s); pech = 0; }
-            catch { pech++; takt = Math.max(takt, bremse); await warte(1500 * versuch); }
-          }
-          s.k[quelle] = jahr;
-          bewerteJahr(s);
-          malZeile(s);
-          sichere();
-          await warte(takt);
-        }
-        $('fortschritt').value = ++fertig / (liste.length * 2);
-        malStand();
-      }
-    };
+    for (const s of liste) if (s.src === 'y' && s.roh == null) await merkeRoh(s);
     liste.forEach(malZeile);
-    await Promise.all([spur('a', jahrApple, 700, 3200), spur('m', jahrMB, 1100, 1500)]);
-    if (suche.an && liste.length > 2 && liste.every((s) => s.k.a == null)) melde('meldung', 'Apple Music hat auf keine Anfrage geantwortet, deshalb sind mehr Jahre offen als nötig. Am PC klappt die Suche meist besser.', true);
+    const stumm = await jahresLauf(liste.filter((s) => songs.includes(s)), () => suche.an, (s, anteil) => {
+      if (songs.includes(s)) malZeile(s);
+      $('fortschritt').value = anteil;
+      sichere();
+      malStand();
+    });
+    if (stumm.d === 'abgelehnt') melde('meldung', 'Discogs lehnt den Token ab. Prüf ihn unter „Discogs als Zusatzquelle“.', true);
+    else if (suche.an && liste.length > 2 && liste.every((s) => s.k.v == null && s.k.w == null)) melde('meldung', 'Wikipedia hat nicht geantwortet, deshalb sind mehr Jahre offen als nötig. Klick später noch einmal auf „Jahre suchen“.', true);
   }
   suche.an = false;
   suche.schlange = [];
@@ -1016,8 +1273,8 @@ function neueZeile(s) {
     faerbe(s, jahr);
     sichere();
   };
-  wer.oninput = () => { s.wer = wer.value.trim(); s.geraten = false; sichere(); };
-  was.oninput = () => { s.was = was.value.trim(); sichere(); };
+  wer.oninput = () => { s.wer = wer.value.trim(); s.geraten = false; s.roh = ''; sichere(); };
+  was.oninput = () => { s.was = was.value.trim(); s.roh = ''; sichere(); };
   for (const f of [jahr, wer, was]) f.onchange = () => { malZeile(s); malStand(); };
   weg.onclick = () => { songs = songs.filter((x) => x !== s); zeilen.delete(s); zeile.remove(); sichere(); malStand(); };
   zeilen.set(s, { zeile, jahr, wer, was, hoer, mehr });
@@ -1036,7 +1293,7 @@ function malZeile(s) {
   faerbe(s, z.jahr);
   const l = luecken(s);
   z.zeile.toggleAttribute('data-offen', l.length > 0);
-  const kinder = [], wartet = suche.an && !s.fest && s.was && (s.k.a === undefined || s.k.m === undefined);
+  const kinder = [], wartet = suche.an && ungesucht(s);
   z.hoer.style.visibility = s.id && !s.sperre ? 'visible' : 'hidden';
   for (const text of l.filter((t) => !/prüfen$/.test(t) && !(wartet && t === 'Jahr fehlt'))) kinder.push(el('span', { className: 'offen', textContent: text }));
   if (l.includes('Interpret prüfen')) kinder.push(el('button', { type: 'button', className: 'offen', textContent: 'Interpret stimmt', onclick: () => { s.geraten = false; malZeile(s); malStand(); sichere(); } }));
@@ -1051,7 +1308,7 @@ function malZeile(s) {
   }
   if (!wartet && s.wer && s.was && !s.fest && !s.sicher) {
     kinder.push(el('button', { type: 'button', textContent: 'Neu suchen', onclick: () => { s.k = s.k.s ? { s: s.k.s } : {}; s.jahr = ''; sucheJahre([s]); } }));
-    kinder.push(el('button', { type: 'button', textContent: 'Interpret und Titel tauschen', onclick: () => { [s.wer, s.was] = [s.was, s.wer]; s.k = {}; s.jahr = ''; malZeile(s); sucheJahre([s]); } }));
+    kinder.push(el('button', { type: 'button', textContent: 'Interpret und Titel tauschen', onclick: () => { [s.wer, s.was] = [s.was, s.wer]; s.roh = ''; s.geraten = false; s.k = {}; s.jahr = ''; malZeile(s); sucheJahre([s]); } }));
   }
   if (!s.id || s.sperre) {
     if (s.id) kinder.push(el('a', { textContent: 'Video ansehen', target: '_blank', rel: 'noopener', href: refLink(s) }));
@@ -1080,7 +1337,7 @@ function malStand() {
   $('suchen').hidden = !suche.an && !songs.some(ungesucht);
   $('videos').hidden = !songs.some((s) => s.src === 'y');
   $('stand').textContent = `${songs.length === 1 ? '1 Song' : songs.length + ' Songs'}, ${offen ? offen + ' davon offen' : 'alle geprüft'}. `
-    + 'Das Jahr ist das der ersten Veröffentlichung. Ein Jahr gilt als sicher, wenn zwei Quellen dasselbe sagen.';
+    + 'Gesucht wird das Jahr der ersten Veröffentlichung. Offen bleibt ein Song, wenn die Quellen sich nicht einig sind oder nur eine ihn kennt.';
   clearTimeout(malTakt);
   malTakt = setTimeout(malVorschau, 200);
 }
@@ -1328,6 +1585,21 @@ $('kameraZu').onclick = () => { kamera.zu(); $('scannen').focus(); };
 $('licht').onclick = () => kamera.licht();
 $('einlesen').onclick = () => leseEin($('eingabe').value);
 $('csvWaehlen').onclick = () => $('csvDatei').click();
+$('discogs').value = discogsToken();
+$('discogs').onchange = async () => {
+  const token = $('discogs').value.trim();
+  speicher.schreib('discogs', token);
+  if (!token) { melde('discogsMeldung', 'Token gelöscht.'); return malStand(); }
+  try {
+    const j = await hole('https://api.discogs.com/oauth/identity?token=' + encodeURIComponent(token));
+    melde('discogsMeldung', `Verbunden mit ${j.username}.${songs.some(ungesucht) ? ' Klick auf „Jahre suchen“.' : ''}`);
+  } catch (e) {
+    const nein = e.status === 401 || e.status === 403;
+    if (nein) speicher.schreib('discogs', '');
+    melde('discogsMeldung', nein ? 'Discogs lehnt den Token ab. Kopier ihn noch einmal vollständig.' : 'Discogs antwortet gerade nicht. Der Token ist gespeichert.', true);
+  }
+  malStand();
+};
 $('csvDatei').onchange = async (e) => { const d = e.target.files[0]; if (d) await leseEin(await d.text()); e.target.value = ''; };
 $('suchen').onclick = () => { if (suche.an) suche.an = false; else sucheJahre(); };
 $('videos').onclick = pruefeVideos;
