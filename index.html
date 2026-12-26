@@ -370,6 +370,25 @@ function gleicheLeute(a, b) {
   return Math.min(x.length, y.length) < 3 ? x === y : kern(a).includes(y) || kern(b).includes(x);
 }
 
+/** Zerlegt „Song (Bar Remix)“ in Song und Remixer. Bei normalen Titeln kommt null zurück. */
+function remixTeile(t) {
+  const M = '(?:remix(?:ed)?|rmx|rework|bootleg)', x = String(t);
+  const m = x.match(new RegExp(`^(.+?)\\s*[([]([^)\\]]*\\b${M}\\b[^)\\]]*)[)\\]]`, 'i')) || x.match(new RegExp(`^(.+?)\\s[-–—]\\s(.*\\b${M}\\b.*)$`, 'i'));
+  if (m) return { song: m[1], wer: norm(m[2].replace(new RegExp(`\\b(?:${M}|radio|extended|club|edit|mix|version|official|by|the|19\\d\\d|20\\d\\d)\\b`, 'gi'), ' ')) };
+  return new RegExp(`\\S\\s+${M}$`, 'i').test(x.trim()) ? { song: x, wer: '' } : null;
+}
+/** Ein Remix passt nur zu demselben Remix, ein normaler Titel nie zu einem Remix. */
+function gleicherTitel(fund, was) {
+  const a = remixTeile(fund), b = remixTeile(was);
+  if (!a || !b) return !a && !b && kern(fund) === kern(was);
+  return kern(a.song) === kern(b.song) && (b.wer ? a.wer.includes(b.wer) : !a.wer);
+}
+/** Der Interpret passt auch, wenn auf der Karte der Remixer steht. */
+function gleicheKuenstler(fund, s) {
+  const x = remixTeile(s.was);
+  return gleicheLeute(fund, s.wer) || !!(x?.wer && s.wer && x.wer.includes(kern(ersterName(s.wer))));
+}
+
 /* ---------- Jahre suchen: Wikipedia ---------- */
 
 const suchtext = (t) => t.replace(/[([{][^)\]}]*[)\]}]/g, ' ').replace(/["“”„«»~:;,/\\|?*+–—-]+/g, ' ')
@@ -464,6 +483,7 @@ async function deuteSeiten(s, seiten, sprache) {
 /** Videotitel ohne Füllwörter wie „Lyrics“, „Live“ oder Jahreszahlen. */
 const ohneMuell = (t) => titelSauber(klartext(t)).replace(/\b(?:lyrics?|videos?|official|audio|h[dq]|4k|remaster(?:ed)?|live|full|vinyl|lp|songtext|19\d\d|20\d\d)\b/gi, ' ').replace(/\s+/g, ' ').trim();
 async function jahrWiki(s, sprache) {
+  if (remixTeile(s.was)) return 0;                          // der Artikel nennt das Jahr des Originals
   const zusatz = sprache === 'en' ? ' song' : '', was = reinerTitel(s.was);
   const fragen = [suchtext(s.geraten === true || !s.wer ? was : `${was} ${ersterName(s.wer)}`)];
   if (s.roh && !/ - Topic$/.test(s.kanal || '')) fragen.push(suchtext(ohneMuell(s.roh)));
@@ -480,24 +500,26 @@ async function jahrWiki(s, sprache) {
 async function jahrApple(s) {
   const wer = ersterName(s.wer), was = reinerTitel(s.was);
   const j = await hole('https://itunes.apple.com/search?country=de&media=music&entity=song&limit=200&term=' + encodeURIComponent(`${wer} ${was}`.trim()));
-  const treffer = j.results.filter((x) => x.releaseDate && kern(x.trackName || '') === kern(was) && (!wer || gleicheLeute(x.artistName, s.wer)));
+  const treffer = j.results.filter((x) => x.releaseDate && gleicherTitel(x.trackName || '', was) && (!wer || gleicheKuenstler(x.artistName, s)));
   if (!s.wer && treffer[0]) { s.wer = treffer[0].artistName; s.geraten = 2; }
   else if (treffer.length && s.geraten === true) s.geraten = false;       // der Kanal heißt wie der Interpret
   return haeufigstes(treffer.map((x) => +x.releaseDate.slice(0, 4)));
 }
 async function jahrMB(s) {
   if (!s.wer) return 0;
-  const wer = ersterName(s.wer), was = reinerTitel(s.was), zitat = (t) => `"${t.replace(/["\\]/g, ' ')}"`;
-  const j = await hole('https://musicbrainz.org/ws/2/recording?fmt=json&limit=100&query=' + encodeURIComponent(`recording:${zitat(was)} AND artist:${zitat(wer)}`));
+  const wer = ersterName(s.wer), was = reinerTitel(s.was), zitat = (t) => `"${t.replace(/["\\]/g, ' ')}"`, remix = remixTeile(was);
+  const titel = remix ? `recording:${zitat(remix.song)} AND recording:(remix OR remixed OR rmx OR rework OR bootleg)` : `recording:${zitat(was)}`;
+  const vonRemixer = remix?.wer && remix.wer.includes(kern(wer));
+  const j = await hole('https://musicbrainz.org/ws/2/recording?fmt=json&limit=100&query=' + encodeURIComponent(vonRemixer ? `${titel} AND recording:${zitat(wer)}` : `${titel} AND artist:${zitat(wer)}`));
   return aeltestes(j.recordings
-    .filter((x) => x['first-release-date'] && kern(x.title) === kern(was) && gleicheLeute((x['artist-credit'] || []).map((a) => a.name).join(' & '), s.wer))
+    .filter((x) => x['first-release-date'] && gleicherTitel(x.title, was) && gleicheKuenstler((x['artist-credit'] || []).map((a) => a.name).join(' & '), s))
     .map((x) => +x['first-release-date'].slice(0, 4)));
 }
 
 /* Discogs kennt auch seltene Songs, antwortet aber nur mit eigenem Token. Der liegt allein in diesem Browser. */
 const discogsToken = () => speicher.lies('discogs', '');
 async function jahrDiscogs(s) {
-  if (!s.wer) return 0;
+  if (!s.wer || remixTeile(s.was)) return 0;                // die unscharfe Suche fände auch das Original
   const was = reinerTitel(s.was);
   for (const art of ['master', 'release']) {
     const j = await hole(`https://api.discogs.com/database/search?type=${art}&sort=year&sort_order=asc&per_page=100&artist=${encodeURIComponent(ersterName(s.wer))}&track=${encodeURIComponent(suchtext(was) || was)}&token=${encodeURIComponent(discogsToken())}`);
@@ -511,26 +533,19 @@ async function jahrDiscogs(s) {
 
 /* ---------- Jahre suchen: Entscheiden ---------- */
 
-/** Sicher ist ein Jahr, wenn zwei Quellen es nennen. Nennt es nur Wikipedia oder nur Discogs,
-    dürfen die übrigen Quellen höchstens das Folgejahr kennen. So fallen auch Fehler in Wikipedia auf. */
+/** Es zählt immer das früheste bekannte Jahr des Interpreten: bei Covern das des Covers, bei Remixen das des Remixes. Spätere Angaben sind Neuauflagen und stören nicht.
+    Sicher ist es, wenn Wikipedia oder zwei Quellen es nennen oder eine zweite Quelle das Folgejahr kennt.
+    Kennt es nur eine einzelne Datenbank, bleibt der Song offen: Dort sind einzelne Einträge falsch datiert. */
 function bewerteJahr(s) {
   if (s.fest) return;
-  const { v, w, d, a, m, s: spotify, t } = s.k, zahl = new Map();
-  for (const j of [v, w, d, a, m, t, spotify === a ? 0 : spotify]) if (j) zahl.set(j, (zahl.get(j) || 0) + 1);   // Spotify und Apple haben dieselben Plattenfirmen-Daten
-  const doppelt = [...zahl].filter(([, n]) => n > 1).sort((x, y) => y[1] - x[1] || x[0] - y[0])[0]?.[0] || 0;
-  const wiki = aeltestes([v, w].filter(Boolean)), haupt = wiki || d || 0;
-  if (haupt && (!doppelt || haupt < doppelt)) {
-    const andere = [wiki ? d : null, a, m].filter((j) => j != null);
-    s.jahr = haupt;
-    s.sicher = !(v && w) && andere.length > 0 && andere.every((j) => !j || j === haupt || j === haupt + 1);
-  } else {
-    s.jahr = doppelt || a || m || t || spotify || '';
-    s.sicher = !!doppelt;
-  }
-  if (/\b(?:remix|rmx)\b/i.test(s.was)) s.sicher = false;           // Original oder Remix? Das entscheidest du.
+  const { v, w, d, a, m, s: spotify, t } = s.k;
+  const werte = [v, w, d, a, m, t, spotify === a ? 0 : spotify].filter(Boolean);   // Spotify und Apple haben dieselben Plattenfirmen-Daten
+  const jahr = aeltestes(werte);
+  s.jahr = jahr || '';
+  s.sicher = !!jahr && (v === jahr || w === jahr || werte.filter((j) => j === jahr).length > 1 || werte.includes(jahr + 1));
 }
 
-/** Fragt erst Wikipedia. Nur Songs, die danach offen sind, gehen an die übrigen Quellen. */
+/** Fragt erst Wikipedia (rückt dabei Interpret und Titel gerade), dann immer auch alle übrigen Quellen. */
 async function jahresLauf(liste, weiter, neu) {
   const quellen = [['a', jahrApple, 700, 3200], ['m', jahrMB, 1100, 1500]];
   if (discogsToken()) quellen.unshift(['d', jahrDiscogs, 1100, 3000]);
@@ -544,7 +559,8 @@ async function jahresLauf(liste, weiter, neu) {
         try { s.k[q] = await jahrWiki(s, sprache); } catch { s.k[q] = null; }
       }
       bewerteJahr(s);
-      if (s.sicher) melde(s, 1 + quellen.length); else { offen.push(s); melde(s, 1); }
+      offen.push(s);
+      melde(s, 1);
     }
   };
   const spur = async ([q, frage, takt, bremse]) => {
@@ -552,7 +568,7 @@ async function jahresLauf(liste, weiter, neu) {
     for (let i = 0; weiter();) {
       if (i >= offen.length) { if (!wikiLaeuft) break; await warte(120); continue; }
       const s = offen[i++];
-      if (s.k[q] == null && !s.fest && !s.sicher && pech < 9) {
+      if (s.k[q] == null && !s.fest && pech < 9) {
         for (let versuch = 1; versuch < 5 && weiter() && s.k[q] == null && pech < 9; versuch++) {
           try { s.k[q] = await frage(s); pech = 0; gut++; }
           catch (e) {
@@ -967,6 +983,12 @@ let songs = speicher.lies('songs', []);
 const QUELLE = { v: 'Wikipedia', w: 'Wikipedia engl.', d: 'Discogs', a: 'Apple Music', m: 'MusicBrainz', s: 'Spotify-Album', t: 'YouTube-Titel' };
 // Listen aus der ersten Fassung: Apple zählte dort das früheste statt das häufigste Jahr.
 for (const s of songs) if (s.k.v === undefined) delete s.k.a;
+// Neue Jahresregel: gesuchte Jahre einmal verwerfen, selbst bestätigte Jahre bleiben.
+if (speicher.lies('regel', 1) < 3) {
+  for (const s of songs) if (!s.fest) { for (const q of 'vwdam') delete s.k[q]; bewerteJahr(s); s.sicher = false; }
+  speicher.schreib('songs', songs);
+  speicher.schreib('regel', 3);
+}
 let merker = 0;
 function sichere() {
   clearTimeout(merker);
@@ -1214,7 +1236,7 @@ async function leseEin(text) {
 /* ---------- Jahre suchen: Ablauf auf der Seite ---------- */
 
 const suche = { an: false, schlange: [] };
-const ungesucht = (s) => s.was && !s.fest && (s.k.v == null || s.k.w == null || (!s.sicher && (s.k.a == null || s.k.m == null || (discogsToken() && s.k.d == null))));
+const ungesucht = (s) => s.was && !s.fest && (s.k.v == null || s.k.w == null || s.k.a == null || s.k.m == null || (discogsToken() && s.k.d == null));
 async function sucheJahre(auswahl = songs) {
   suche.schlange.push(...auswahl.filter(ungesucht));   // läuft schon eine Suche, kommen die Songs danach dran
   if (suche.an || !suche.schlange.length) return malStand();
