@@ -282,6 +282,36 @@ const speicher = {
 
 /* ---------- Titel säubern ---------- */
 
+/* Ein Remix ist eine eigene Veröffentlichung: „Bar Remix“ und „Bar Radio Edit“ ja, „Radio Edit“ oder „2019 Mix“ allein nicht. */
+const REMIX = /\b(?:remix(?:e[ds])?|rmx|rework(?:ed)?|bootleg|mash-?up)\b/i;
+const FUELLWORT = new RegExp('^(?:' + [
+  'remix(?:e[ds])?|rmx|rework(?:ed)?|bootleg|mash-?up|mix(?:ed)?|edit(?:ed)?|version|cut|length|remaster(?:ed)?|take|part|pt\\.?|dub|vip|demo',
+  'radio|single|album|original|full|long|short|extended|special|stereo|mono|surround|dolby|atmos|studio|digital|club|dance|disco|house|rock|pop|party|nite|night|main|maxi',
+  'new|early|final|first|second|alternat(?:e|ive)|clean|dirty|explicit|vocal|instrumental|acoustic|akustik|unplugged|piano|uk|us|usa|euro|european|international|german|deutsche?|english',
+  'official|offizielle[rs]?|music|musik|video|videoclip|audio|lyrics?|h[dq]|4k|inch|zoll|tv|movie|film|soundtrack|the|a|in|im|on|of|by|von|and|und|&|dj|feat\\.?|ft\\.?',
+  "['’]?\\d+(?:\\.\\d+)?[\"”'’]*s?",
+].join('|') + ')$', 'i');
+/** Remixer aus „Bar Remix Radio Edit“. Leer bei „Remix“ ohne Namen, null, wenn es gar kein Remix ist. */
+function remixName(t) {
+  const m = t.match(REMIX);
+  if (!m && !/\b(?:mix|edit)\b/i.test(t)) return null;
+  const kappe = (x) => {
+    const w = x.split(/[^\p{L}\p{N}&+.'’"”]+/u).filter(Boolean);
+    while (w.length && FUELLWORT.test(w.at(-1))) w.pop();
+    while (w.length && FUELLWORT.test(w[0])) w.shift();
+    return w.join(' ');
+  };
+  if (m) {
+    const danach = t.slice(m.index + m[0].length);
+    return kappe(t.slice(0, m.index)) || (/^\W*(?:feat|ft)\b/i.test(danach) ? '' : kappe(danach));
+  }
+  return /^\W*(?:feat|ft|with|mit|from|aus)\b|\blive\b/i.test(t) ? null : kappe(t) || null;
+}
+const ohneWerbung = (t) => t.replace(/\b(?:official|offizielle[rs]?|(?:music|lyric)\s+video|video(?:clip)?|audio|lyrics?|visuali[sz]er|h[dq]|[48]k|uhd|explicit)\b/gi, ' ')
+  .replace(/\s{2,}/g, ' ').replace(/^[\s\-–—|/,:]+|[\s\-–—|/,:]+$/g, '');
+/* Bei Cover-Videos steht oft der Interpret des Originals im Titel. */
+const COVER = /\b(?:cover(?:ed|version)?|karaoke|nachgesungen|tribute (?:to|band))\b/i;
+
 /* Klammern mit solchem Inhalt gehören nicht zum Songtitel. */
 const MUELL = new RegExp([
   'offici|offizi|oficial|video|videoclip|\\baudio\\b|lyric|visuali[sz]er|remaster|\\bh[dq]\\b|\\b[48]k\\b|\\buhd\\b|\\bm\\/?v\\b|explicit|\\bclip\\b',
@@ -295,18 +325,19 @@ function titelSauber(t) {
   let r = t, vorher;
   do {
     vorher = r;
-    r = r.replace(/\s*[([{]([^()[\]{}]*)[)\]}]/g, (ganz, innen) => (!innen.trim() || MUELL.test(innen) ? '' : ganz));
+    r = r.replace(/\s*[([{]([^()[\]{}]*)[)\]}]/g, (ganz, innen) => (remixName(innen) !== null ? ` (${ohneWerbung(innen)})` : !innen.trim() || MUELL.test(innen) ? '' : ganz));
   } while (r !== vorher);
+  const ausserRemix = (ganz) => (remixName(ganz) === null ? '' : ganz);
   r = r
     .replace(/\s*[([{]\s*$/, '')
-    .replace(/\s+[-–—]\s+[^-–—]*(?:remaster|single version|radio edit|album version|stereo mix|mono|original mix|\bedit\b|from ["“„]).*$/i, '')
-    .replace(/\s*[-–—~|]\s*(?:official|offizielle\w*)\b.*$/i, '')
+    .replace(/\s+[-–—]\s+[^-–—]*(?:remaster|single version|radio edit|album version|stereo mix|\d{4} mix|mono|original mix|\bedit\b|from ["“„]).*$/i, ausserRemix)
+    .replace(/\s*[-–—~|]\s*(?:official|offizielle\w*)\b.*$/i, ausserRemix)
     .replace(/\s+(?:official|offizielles)\s+(?:music\s+|musik)?(?:video|audio)\b.*$/i, '')
     .replace(/\s+(?:with\s+|w\/\s*|mit\s+)?(?:lyrics?|songtext)(?:\s+(?:video|on screen))?(?:\s+h[dq])?$/i, '')
     .replace(/\s+(?:m\/?v|h[dq]|4k|1080p|720p)$/i, '')
     .replace(/^["“„«]([^"“”„«»]{2,})["”“»]\s+(?:from|on|aus|live|at|in|official|lyric|video|audio)\b.*$/i, '$1')
     .replace(/^["“”„«»'](.+)["“”„«»']$/, '$1')
-    .replace(/\s{2,}/g, ' ').trim();
+    .replace(/\s{2,}/g, ' ').replace(/\s*[:|/–—-]+\s*$/, '').trim();
   return r || t.trim();
 }
 function kanalSauber(k) {
@@ -325,35 +356,39 @@ const TRENNER = /^(.+?)(?:\s+[-–—~]\s*|\s*[-–—~]\s+)(.+)$/;
 function teileTitel(titel, kanal = '') {
   const t = klartext(titel), vomKanal = kanalSauber(kanal);
   if (/ - Topic$/.test(kanal)) return /^(?:release|various artists) - topic$/i.test(kanal) ? ['', titelSauber(t), true] : [vomKanal, titelSauber(t), false];
+  const hinten = t.split(/\s*[|｜]\s*/).slice(1).find((x) => REMIX.test(x));             // „Foo - Song | Bar Remix“
   let m = t.replace(/\s*[|｜].*$/, '').match(TRENNER);
   if (m) {
-    let rest = m[2], n;
+    let rest = m[2] + (hinten && !REMIX.test(m[2]) ? ` (${hinten.replace(/[()[\]]/g, ' ').trim()})` : ''), n;
     while ((n = rest.match(TRENNER)) && norm(n[1]) === norm(m[1])) rest = n[2];       // „Beatles - Beatles - Hey Jude“
     const links = titelSauber(m[1]), rechts = titelSauber(rest), wer = norm(vomKanal);
     // „Titel – Interpret“ statt „Interpret – Titel“: der Kanalname verrät es
-    return wer && norm(rechts) === wer && norm(links) !== wer ? [rechts, links, false] : [links, rechts, false];
+    return wer && [rechts, ersterName(rechts)].some((x) => norm(x) === wer) && !norm(links).includes(wer) ? [rechts, links, false] : [links, rechts, false];
   }
   m = t.match(/^(.+?)\s*[|｜]\s*(.+?)(?:\s*[|｜].*)?$/);
   if (m) return [m[1].trim(), titelSauber(m[2]), false];
-  m = t.match(/^(.+?)\s*[:,]?\s*["“„«](.+?)["”“»]/);
+  m = t.match(/^(.+?)[\s:,/–—-]*["“„«](.+?)["”“»]/);
   if (m) return [m[1].trim(), titelSauber(m[2]), false];
   const echt = /vevo$|official|offiziell/i.test(kanal) || norm(t).includes(norm(vomKanal));
-  m = !echt && t.match(/^(.{2,40}?):\s+(.+)$/);
-  if (m) return [m[1].trim(), titelSauber(m[2]), true];
+  m = t.match(/^(.{2,40}?):\s+(.+)$/);
+  const selbst = m && norm(m[1]) === norm(vomKanal);                  // „Metallica: Enter Sandman“ auf dem Kanal von Metallica
+  if (m && (selbst || !echt)) return [m[1].trim(), titelSauber(m[2]), !selbst];
   return [vomKanal, titelSauber(t), !echt];
 }
 const jahrIm = (t) => +(String(t).match(/[([](19[3-9]\d|20[0-4]\d)[)\]]/)?.[1] || 0);
 
 /* ---------- Jahre suchen: Vergleichen ---------- */
 
-const norm = (t) => {
-  const grund = (x) => x.replace(/ß/g, 'ss').replace(/&/g, ' and ').replace(/in[g'’](?!\p{L})/gu, 'in').replace(/[^\p{L}\p{N}]+/gu, '');
-  const klein = String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  return grund(klein.replace(/\(.*?\)|\[.*?\]/g, '').replace(/\s[-–—]\s.*$/, '')) || grund(klein);
-};
+const klein = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const grund = (x) => x.replace(/ß/g, 'ss').replace(/&/g, ' and ').replace(/in[g'’](?!\p{L})/gu, 'in').replace(/[^\p{L}\p{N}]+/gu, '');
+const flach = (t) => grund(klein(t));
+/* „Pt. 2“, „(Part II)“ und „Teil 2“ sind dasselbe. */
+const TEIL = /[([]?\s*\b(?:pt|part|teil)\b\.?\s*(\d+|i{1,3}|iv|v)\b\s*[)\]]?/g, ROEMISCH = { i: 1, ii: 2, iii: 3, iv: 4, v: 5 };
+/** Titel ohne Klammern und Anhängsel, zum Vergleichen. */
+const norm = (t) => grund(klein(t).replace(TEIL, (_, n) => ` part ${ROEMISCH[n] || n} `).replace(/\(.*?\)|\[.*?\]/g, '').replace(/\s[-–—]\s.*$/, '')) || flach(t);
 const kern = (t) => norm(String(t).trim().replace(/^(?:the|die|der|das)\s+(?=\S)/i, ''));
 const ersterName = (wer) => wer.split(/\s*(?:,|;|&|\/|\bfeat\b\.?|\bft\b\.?|\bfeaturing\b|\bx\b|\bvs\b\.?|\bund\b|\band\b|\bwith\b|\bmit\b)\s*/i).find((x) => x.length > 1) || wer;
-const reinerTitel = (was) => was.replace(/\s*[([](?:feat|ft|with|mit)\b.*?[)\]]/gi, '').replace(/\s+(?:feat|ft)\.?\s.*$/i, '').trim();
+const reinerTitel = (was) => was.replace(/\s*[([](?:feat|ft|featuring|with|mit)\b[^)\]]*[)\]]/gi, '').replace(/\s+(?:feat|ft|featuring)\.?\s.+?(?=\s*[([]|\s[-–—]\s|$)/i, '').trim();
 const JETZT = new Date().getFullYear();
 const echtesJahr = (j) => j > 1900 && j <= JETZT + 1;
 const aeltestes = (jahre) => { const l = jahre.filter(echtesJahr); return l.length ? Math.min(...l) : 0; };
@@ -372,16 +407,19 @@ function gleicheLeute(a, b) {
 
 /** Zerlegt „Song (Bar Remix)“ in Song und Remixer. Bei normalen Titeln kommt null zurück. */
 function remixTeile(t) {
-  const M = '(?:remix(?:ed)?|rmx|rework|bootleg)', x = String(t);
-  const m = x.match(new RegExp(`^(.+?)\\s*[([]([^)\\]]*\\b${M}\\b[^)\\]]*)[)\\]]`, 'i')) || x.match(new RegExp(`^(.+?)\\s[-–—]\\s(.*\\b${M}\\b.*)$`, 'i'));
-  if (m) return { song: m[1], wer: norm(m[2].replace(new RegExp(`\\b(?:${M}|radio|extended|club|edit|mix|version|official|by|the|19\\d\\d|20\\d\\d)\\b`, 'gi'), ' ')) };
-  return new RegExp(`\\S\\s+${M}$`, 'i').test(x.trim()) ? { song: x, wer: '' } : null;
+  const x = String(t).trim();
+  for (const m of x.matchAll(/[([]([^()[\]]*)[)\]]|\s[-–—]\s+([^()[\]]+)(?=$|[([])/g)) {
+    const name = m.index ? remixName(m[1] ?? m[2]) : null;
+    if (name !== null) return { song: x.slice(0, m.index), name, wer: flach(name) };
+  }
+  return /\S\s+(?:remix|rmx)$/i.test(x) ? { song: x, name: '', wer: '' } : null;
 }
 /** Ein Remix passt nur zu demselben Remix, ein normaler Titel nie zu einem Remix. */
 function gleicherTitel(fund, was) {
-  const a = remixTeile(fund), b = remixTeile(was);
+  const a = remixTeile(fund = reinerTitel(fund)), b = remixTeile(was);
   if (!a || !b) return !a && !b && kern(fund) === kern(was);
-  return kern(a.song) === kern(b.song) && (b.wer ? a.wer.includes(b.wer) : !a.wer);
+  if (flach(fund) === flach(was)) return true;
+  return kern(a.song) === kern(b.song) && (b.wer ? a.wer.includes(b.wer) || (a.wer.length > 3 && b.wer.includes(a.wer)) : !a.wer);
 }
 /** Der Interpret passt auch, wenn auf der Karte der Remixer steht. */
 function gleicheKuenstler(fund, s) {
@@ -393,6 +431,9 @@ function gleicheKuenstler(fund, s) {
 
 const suchtext = (t) => t.replace(/[([{][^)\]}]*[)\]}]/g, ' ').replace(/["“”„«»~:;,/\\|?*+–—-]+/g, ' ')
   .replace(/(^|\s)[^\p{L}\p{N}]+/gu, '$1').replace(/\s+/g, ' ').trim();
+
+/** Suchbegriff ohne Klammern und Anhängsel wie „- Live“. */
+const suchTitel = (was) => suchtext(was.replace(/\s[-–—]\s.*$/, '')).replace(/\s+(?:pt|part|teil)\.?\s*(?:\d+|[ivx]+)$/i, '') || suchtext(was) || was;
 
 /** Hält Abstand zwischen Anfragen an denselben Dienst. */
 const frei = {};
@@ -459,8 +500,8 @@ async function deuteSeiten(s, seiten, sprache) {
     if (s.roh && schreie(s.wer) && !da[0].cover && kern(da[0].wer) === kern(s.wer)) s.wer = da[0].wer;
     return fruehestes(da);
   }
-  if (s.roh) {
-    da = s.wer ? passend(was, s.wer) : [];
+  if (s.roh && !COVER.test(s.roh)) {
+    da = s.wer && !kern(was).includes(kern(s.wer)) ? passend(was, s.wer) : [];
     if (da.length) { [s.wer, s.was] = [s.was, s.wer]; s.geraten = false; return fruehestes(da); }
     // Stehen Titel und Interpret irgendwo im Videotitel?
     const glatt = (t) => norm(t.replace(/[-–—()[\]]/g, ' ')), ganz = glatt(ohneMuell(s.roh));
@@ -485,7 +526,7 @@ const ohneMuell = (t) => titelSauber(klartext(t)).replace(/\b(?:lyrics?|videos?|
 async function jahrWiki(s, sprache) {
   if (remixTeile(s.was)) return 0;                          // der Artikel nennt das Jahr des Originals
   const zusatz = sprache === 'en' ? ' song' : '', was = reinerTitel(s.was);
-  const fragen = [suchtext(s.geraten === true || !s.wer ? was : `${was} ${ersterName(s.wer)}`)];
+  const fragen = [suchTitel(was) + (s.geraten === true || !s.wer ? '' : ' ' + suchtext(ersterName(s.wer)))];
   if (s.roh && !/ - Topic$/.test(s.kanal || '')) fragen.push(suchtext(ohneMuell(s.roh)));
   for (const f of new Set(fragen)) {
     if (!f) continue;
@@ -498,22 +539,41 @@ async function jahrWiki(s, sprache) {
 /* ---------- Jahre suchen: Apple Music und MusicBrainz ---------- */
 
 async function jahrApple(s) {
-  const wer = ersterName(s.wer), was = reinerTitel(s.was);
-  const j = await hole('https://itunes.apple.com/search?country=de&media=music&entity=song&limit=200&term=' + encodeURIComponent(`${wer} ${was}`.trim()));
+  const wer = ersterName(s.wer), was = reinerTitel(s.was), remix = remixTeile(was), titel = remix ? `${suchTitel(remix.song)} ${remix.name || 'Remix'}` : suchTitel(was);
+  const j = await hole('https://itunes.apple.com/search?country=de&media=music&entity=song&limit=200&term=' + encodeURIComponent(`${wer} ${titel}`.trim()));
   const treffer = j.results.filter((x) => x.releaseDate && gleicherTitel(x.trackName || '', was) && (!wer || gleicheKuenstler(x.artistName, s)));
   if (!s.wer && treffer[0]) { s.wer = treffer[0].artistName; s.geraten = 2; }
   else if (treffer.length && s.geraten === true) s.geraten = false;       // der Kanal heißt wie der Interpret
   return haeufigstes(treffer.map((x) => +x.releaseDate.slice(0, 4)));
 }
-async function jahrMB(s) {
+/** Das früheste gut belegte Jahr auf MusicBrainz, ohne Bootlegs und Promos. Gibt es keins, das früheste überhaupt, dann ist k.n = 0.
+    Gut belegt heißt: zwei Einträge, die Single zum Song oder eine Single oder EP mit genauem Datum. Einzelne Alben und Sampler sind oft falsch datiert
+    („Shape of You“ auf einem Album von 2015, „I Gotta Feeling“ auf einem von 2008). */
+async function jahrMB(s, k = s.k) {
   if (!s.wer) return 0;
-  const wer = ersterName(s.wer), was = reinerTitel(s.was), zitat = (t) => `"${t.replace(/["\\]/g, ' ')}"`, remix = remixTeile(was);
-  const titel = remix ? `recording:${zitat(remix.song)} AND recording:(remix OR remixed OR rmx OR rework OR bootleg)` : `recording:${zitat(was)}`;
-  const vonRemixer = remix?.wer && remix.wer.includes(kern(wer));
-  const j = await hole('https://musicbrainz.org/ws/2/recording?fmt=json&limit=100&query=' + encodeURIComponent(vonRemixer ? `${titel} AND recording:${zitat(wer)}` : `${titel} AND artist:${zitat(wer)}`));
-  return aeltestes(j.recordings
-    .filter((x) => x['first-release-date'] && gleicherTitel(x.title, was) && gleicheKuenstler((x['artist-credit'] || []).map((a) => a.name).join(' & '), s))
-    .map((x) => +x['first-release-date'].slice(0, 4)));
+  const was = reinerTitel(s.was), remix = remixTeile(was), zitat = (t) => `"${t.replace(/["\\]/g, ' ')}"`;
+  const frage = `recording:${zitat(suchTitel(remix ? remix.song : was))} AND ` + (remix?.name ? `recording:${zitat(remix.name)}`
+    : `${remix ? 'recording:(remix OR remixed OR rmx OR rework OR bootleg) AND ' : ''}artist:${zitat(ersterName(s.wer))}`);
+  const n = {};
+  const lies = async (bis) => {
+    const j = await hole('https://musicbrainz.org/ws/2/recording?fmt=json&limit=100&query=' + encodeURIComponent(frage + (bis ? ` AND firstreleasedate:[1900 TO ${bis}-12-31]` : '')));
+    for (const x of j.recordings) {
+      if (!gleicherTitel(x.title, was) || !gleicheKuenstler((x['artist-credit'] || []).map((a) => a.name).join(' & '), s)) continue;
+      for (const r of x.releases || []) {
+        const jahr = +(r.date || '').slice(0, 4), art = r['release-group']?.['primary-type'];
+        if (!echtesJahr(jahr) || /bootleg|promo|pseudo/i.test(r.status || '')) continue;
+        n[jahr] = (n[jahr] || 0) + ((art === 'Single' && gleicherTitel(r.title || '', was)) || (/^(?:Single|EP)$/.test(art) && r.date.length > 7) ? 2 : 1);
+      }
+    }
+    return j.count > j.recordings.length;
+  };
+  // Mehr als 100 Treffer kommen auf einmal nicht. Deshalb zuerst nur bis zum Jahr aus Wikipedia suchen, sonst ein zweites Mal weiter vorn.
+  const erstes = () => +Object.keys(n)[0] || 0, wiki = aeltestes([k.v, k.w]);
+  const mehr = await lies(wiki);
+  if (wiki ? !erstes() : mehr && erstes()) { await warte(1100); await lies(wiki ? 0 : erstes() - 1); }
+  const belegt = +Object.keys(n).find((j) => n[j] > 1) || 0;
+  k.n = belegt ? 1 : 0;
+  return belegt || erstes();
 }
 
 /* Discogs kennt auch seltene Songs, antwortet aber nur mit eigenem Token. Der liegt allein in diesem Browser. */
@@ -533,16 +593,19 @@ async function jahrDiscogs(s) {
 
 /* ---------- Jahre suchen: Entscheiden ---------- */
 
-/** Es zählt immer das früheste bekannte Jahr des Interpreten: bei Covern das des Covers, bei Remixen das des Remixes. Spätere Angaben sind Neuauflagen und stören nicht.
-    Sicher ist es, wenn Wikipedia oder zwei Quellen es nennen oder eine zweite Quelle das Folgejahr kennt.
-    Kennt es nur eine einzelne Datenbank, bleibt der Song offen: Dort sind einzelne Einträge falsch datiert. */
+/** Es zählt das früheste bekannte Jahr: bei Covern das des Covers, bei Remixen das des Remixes. Spätere Angaben sind Neuauflagen.
+    Einzige Ausnahme: Nennt nur eine einzelne Datenbank ein früheres Jahr, während sich zwei andere Quellen einig sind, ist es ein Datenfehler.
+    (Apple Music datiert etwa „The House of the Rising Sun“ auf 1963 und „Rock Around the Clock“ auf 1948.)
+    Sicher ist ein Jahr, das Wikipedia, zwei Quellen oder mehrere Einträge auf MusicBrainz nennen und dem nichts widerspricht. */
 function bewerteJahr(s) {
   if (s.fest) return;
-  const { v, w, d, a, m, s: spotify, t } = s.k;
-  const werte = [v, w, d, a, m, t, spotify === a ? 0 : spotify].filter(Boolean);   // Spotify und Apple haben dieselben Plattenfirmen-Daten
-  const jahr = aeltestes(werte);
-  s.jahr = jahr || '';
-  s.sicher = !!jahr && (v === jahr || w === jahr || werte.filter((j) => j === jahr).length > 1 || werte.includes(jahr + 1));
+  const { v, w, d, a, m, n, s: spotify, t } = s.k;
+  const andere = [d, a, m, t, spotify === a ? 0 : spotify];                                  // Spotify und Apple haben dieselben Plattenfirmen-Daten
+  const jahre = [...new Set([v, w, ...andere].filter(echtesJahr))].sort((x, y) => x - y);
+  const stimmen = (j) => (j === v || j === w) + andere.filter((x) => x === j).length;         // beide Wikipedias zählen als eine Stimme
+  const belegt = jahre.find((j) => j === v || j === w || stimmen(j) > 1 || (n && j === m)), einig = stimmen(belegt) > 1;
+  s.sicher = !!belegt && (jahre[0] < belegt ? einig && m != null : einig || !jahre.some((j) => j > belegt + 1 && stimmen(j) > 1));
+  s.jahr = (s.sicher ? belegt : jahre[0]) || '';
 }
 
 /** Fragt erst Wikipedia (rückt dabei Interpret und Titel gerade), dann immer auch alle übrigen Quellen. */
@@ -554,11 +617,11 @@ async function jahresLauf(liste, weiter, neu) {
   const melde = (s, n) => { bewerteJahr(s); fertig += n; neu(s, fertig / gesamt); };
   const wiki = async () => {
     for (let s; weiter() && (s = rest.shift());) {
+      const k = s.k;                                                // Änderst du den Song währenddessen, bekommt er ein neues k. Alte Antworten zählen dann nicht mehr.
       for (const [q, sprache] of [['v', 'de'], ['w', 'en']]) {
-        if (s.k[q] != null || !weiter()) continue;
-        try { s.k[q] = await jahrWiki(s, sprache); } catch { s.k[q] = null; }
+        if (k[q] != null || k !== s.k || !weiter()) continue;
+        try { k[q] = await jahrWiki(s, sprache); } catch { k[q] = null; }
       }
-      bewerteJahr(s);
       offen.push(s);
       melde(s, 1);
     }
@@ -567,16 +630,16 @@ async function jahresLauf(liste, weiter, neu) {
     let pech = 0, gut = 0;
     for (let i = 0; weiter();) {
       if (i >= offen.length) { if (!wikiLaeuft) break; await warte(120); continue; }
-      const s = offen[i++];
-      if (s.k[q] == null && !s.fest && pech < 9) {
-        for (let versuch = 1; versuch < 5 && weiter() && s.k[q] == null && pech < 9; versuch++) {
-          try { s.k[q] = await frage(s); pech = 0; gut++; }
+      const s = offen[i++], k = s.k;
+      if (k[q] == null && !s.fest && pech < 9) {
+        for (let versuch = 1; versuch < 5 && weiter() && k[q] == null && pech < 9; versuch++) {
+          try { k[q] = await frage(s, k); pech = 0; gut++; }
           catch (e) {
             if (e.status === 401) { pech = 99; break; }
             pech++; takt = Math.max(takt, bremse); await warte(1500 * versuch);
           }
         }
-        if (s.k[q] == null) s.k[q] = null;
+        if (k[q] == null) k[q] = null;
         await warte(takt);
       }
       melde(s, 1);
@@ -983,17 +1046,29 @@ let songs = speicher.lies('songs', []);
 const QUELLE = { v: 'Wikipedia', w: 'Wikipedia engl.', d: 'Discogs', a: 'Apple Music', m: 'MusicBrainz', s: 'Spotify-Album', t: 'YouTube-Titel' };
 // Listen aus der ersten Fassung: Apple zählte dort das früheste statt das häufigste Jahr.
 for (const s of songs) if (s.k.v === undefined) delete s.k.a;
-// Neue Jahresregel: gesuchte Jahre einmal verwerfen, selbst bestätigte Jahre bleiben.
-if (speicher.lies('regel', 1) < 3) {
-  for (const s of songs) if (!s.fest) { for (const q of 'vwdam') delete s.k[q]; bewerteJahr(s); s.sicher = false; }
+// Neue Jahresregel: gesuchte Jahre einmal verwerfen, selbst bestätigte Jahre bleiben. Dabei die YouTube-Titel neu zerlegen, frühere Fassungen haben etwa Remix-Angaben abgeschnitten.
+if (speicher.lies('regel', 1) < 4) {
+  for (const s of songs) if (!s.fest) {
+    for (const q of 'vwdamn') delete s.k[q];
+    const [wer, was, geraten] = s.roh ? teileTitel(s.roh, s.kanal) : [s.wer, s.was];
+    if (wer !== s.wer || was !== s.was) Object.assign(s, { wer, was, geraten: COVER.test(s.roh) ? 2 : geraten });
+    bewerteJahr(s);
+    s.sicher = false;
+  }
   speicher.schreib('songs', songs);
-  speicher.schreib('regel', 3);
+  speicher.schreib('regel', 4);
 }
 let merker = 0;
 function sichere() {
   clearTimeout(merker);
-  merker = setTimeout(() => speicher.schreib('songs', songs), 250);
+  merker = setTimeout(schreibe, 250);
 }
+function schreibe() {
+  clearTimeout(merker);
+  merker = 0;
+  if (!speicher.schreib('songs', songs)) melde('meldung', 'Dein Browser speichert die Liste nicht. Sichere sie mit „CSV sichern“, sonst ist sie nach dem Schließen weg.', true);
+}
+addEventListener('pagehide', () => { if (merker) schreibe(); });
 
 /** Was vor dem Druck noch fehlt. */
 function luecken(s) {
@@ -1114,7 +1189,7 @@ async function ergaenze(s) {
     const j = await hole(seite + encodeURIComponent(s.src === 'y' ? 'https://www.youtube.com/watch?v=' + s.id : refLink(s)));
     if (s.src === 'y') {
       const [wer, was, geraten] = teileTitel(j.title || '', j.author_name || '');
-      if (!s.wer && !s.was) { s.roh = j.title || ''; s.kanal = j.author_name || ''; s.geraten = geraten; }
+      if (!s.wer && !s.was) { s.roh = j.title || ''; s.kanal = j.author_name || ''; s.geraten = COVER.test(s.roh) ? 2 : geraten; }
       s.wer ||= wer; s.was ||= was;
       if (jahrIm(j.title)) s.k.t = jahrIm(j.title);
     } else s.was ||= titelSauber(j.title || '');
@@ -1132,6 +1207,12 @@ async function merkeRoh(s) {
   if (neu.roh && [neu.wer, neu.was].map(norm).join() === alt) { s.roh = neu.roh; s.kanal = neu.kanal; }
 }
 
+/** Excel speichert CSV oft nicht als UTF-8. Ohne diese Prüfung wären dann die Umlaute kaputt. */
+function dateiText(puffer) {
+  const [a, b] = new Uint8Array(puffer);
+  if (a === 0xff && b === 0xfe) return new TextDecoder('utf-16le').decode(puffer);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(puffer); } catch { return new TextDecoder('windows-1252').decode(puffer); }
+}
 function leseCSV(text) {
   text = text.replace(/^\uFEFF/, '');
   const kopf = text.slice(0, text.search(/\r?\n|$/));
@@ -1153,6 +1234,7 @@ const SPALTE = {
   wer: /^(artistnames?|artists?|interpret(en)?|k(u|ue|ü)nstler|band)$/,
   was: /^(trackname|songname|title|titel|track|song|name)$/,
   jahrFest: /^(jahr|year|erscheinungsjahr)$/,
+  geprueft: /^(geprüft|geprueft)$/,
   jahrAlbum: /^(releasedate|albumreleasedate|albumdate|releaseyear|release)$/,
   link: /^(link|url|trackuri|trackurl|uri|spotify(id|uri|url|trackid|link)|youtube(id|url|link)?|trackid|songurl)$/,
 };
@@ -1172,7 +1254,7 @@ function ausCSV(text) {
     s.wer = kopf[0] === 'interpret' ? feld('wer') : feld('wer').replace(/\s*;\s*/g, ', ');   // Exportify trennt mit Semikolon
     s.was = titelSauber(feld('was'));
     const fest = +(feld('jahrFest').match(/\d{4}/)?.[0] || 0), album = +(feld('jahrAlbum').match(/\d{4}/)?.[0] || 0);
-    if (fest) { s.jahr = fest; s.fest = true; }
+    if (fest && !/^nein$/i.test(feld('geprueft'))) { s.jahr = fest; s.fest = true; }
     if (album) s.k.s = album;
     return s;
   }).filter((s) => s.id || s.was);
@@ -1254,7 +1336,10 @@ async function sucheJahre(auswahl = songs) {
       malStand();
     });
     if (stumm.d === 'abgelehnt') melde('meldung', 'Discogs lehnt den Token ab. Prüf ihn unter „Discogs als Zusatzquelle“.', true);
-    else if (suche.an && liste.length > 2 && liste.every((s) => s.k.v == null && s.k.w == null)) melde('meldung', 'Wikipedia hat nicht geantwortet, deshalb sind mehr Jahre offen als nötig. Klick später noch einmal auf „Jahre suchen“.', true);
+    else if (suche.an) {
+      const offen = liste.filter((s) => songs.includes(s) && ungesucht(s)), stumme = ['v', 'w', 'd', 'a', 'm'].filter((q) => (q !== 'd' || discogsToken()) && offen.some((s) => s.k[q] == null)).map((q) => QUELLE[q]);
+      if (offen.length) melde('meldung', `Bei ${offen.length === 1 ? 'einem Song' : offen.length + ' Songs'} fehlt noch eine Antwort (${stumme.join(', ')}). Klick später noch einmal auf „Jahre suchen“, sonst kann ein früheres Jahr fehlen.`, true);
+    }
   }
   suche.an = false;
   suche.schlange = [];
@@ -1297,10 +1382,22 @@ function neueZeile(s) {
   };
   wer.oninput = () => { s.wer = wer.value.trim(); s.geraten = false; s.roh = ''; sichere(); };
   was.oninput = () => { s.was = was.value.trim(); s.roh = ''; sichere(); };
-  for (const f of [jahr, wer, was]) f.onchange = () => { malZeile(s); malStand(); };
+  let vorher = '';
+  const stand = () => flach(s.wer) + '|' + flach(s.was);
+  for (const f of [wer, was]) f.onfocus = () => { vorher = stand(); };
+  for (const f of [wer, was]) f.onchange = () => { if (!s.fest && stand() !== vorher) neuSuchen(s); vorher = stand(); malZeile(s); malStand(); };
+  jahr.onchange = () => { malZeile(s); malStand(); };
   weg.onclick = () => { songs = songs.filter((x) => x !== s); zeilen.delete(s); zeile.remove(); sichere(); malStand(); };
   zeilen.set(s, { zeile, jahr, wer, was, hoer, mehr });
   return zeile;
+}
+/** Verwirft die gefundenen Jahre und sucht noch einmal. Spotify-Album und YouTube-Titel gehören zum Link und bleiben. */
+function neuSuchen(s) {
+  s.k = Object.fromEntries(Object.entries(s.k).filter(([q]) => q === 's' || q === 't'));
+  s.jahr = '';
+  s.sicher = false;
+  sichere();
+  sucheJahre([s]);
 }
 function faerbe(s, feld) {
   const f = s.jahr ? jahrzehnt(s.jahr) : null;
@@ -1321,7 +1418,7 @@ function malZeile(s) {
   if (l.includes('Interpret prüfen')) kinder.push(el('button', { type: 'button', className: 'offen', textContent: 'Interpret stimmt', onclick: () => { s.geraten = false; malZeile(s); malStand(); sichere(); } }));
   if (wartet) kinder.push(el('span', { className: 'still', textContent: 'Jahr wird gesucht …' }));
   else if (l.includes('Jahr prüfen')) {
-    const wahl = Object.entries(s.k).filter(([, j]) => j);
+    const wahl = Object.entries(s.k).filter(([q, j]) => j && QUELLE[q]);
     const jahre = [...new Set(wahl.map(([, j]) => j))].sort();
     for (const j of jahre) {
       const von = wahl.filter(([, x]) => x === j).map(([q]) => QUELLE[q]).join(', ');
@@ -1329,8 +1426,8 @@ function malZeile(s) {
     }
   }
   if (!wartet && s.wer && s.was && !s.fest && !s.sicher) {
-    kinder.push(el('button', { type: 'button', textContent: 'Neu suchen', onclick: () => { s.k = s.k.s ? { s: s.k.s } : {}; s.jahr = ''; sucheJahre([s]); } }));
-    kinder.push(el('button', { type: 'button', textContent: 'Interpret und Titel tauschen', onclick: () => { [s.wer, s.was] = [s.was, s.wer]; s.roh = ''; s.geraten = false; s.k = {}; s.jahr = ''; malZeile(s); sucheJahre([s]); } }));
+    kinder.push(el('button', { type: 'button', textContent: 'Neu suchen', onclick: () => neuSuchen(s) }));
+    kinder.push(el('button', { type: 'button', textContent: 'Interpret und Titel tauschen', onclick: () => { [s.wer, s.was] = [s.was, s.wer]; s.roh = ''; s.geraten = false; neuSuchen(s); malZeile(s); } }));
   }
   if (!s.id || s.sperre) {
     if (s.id) kinder.push(el('a', { textContent: 'Video ansehen', target: '_blank', rel: 'noopener', href: refLink(s) }));
@@ -1359,7 +1456,7 @@ function malStand() {
   $('suchen').hidden = !suche.an && !songs.some(ungesucht);
   $('videos').hidden = !songs.some((s) => s.src === 'y');
   $('stand').textContent = `${songs.length === 1 ? '1 Song' : songs.length + ' Songs'}, ${offen ? offen + ' davon offen' : 'alle geprüft'}. `
-    + 'Gesucht wird das Jahr der ersten Veröffentlichung. Offen bleibt ein Song, wenn die Quellen sich nicht einig sind oder nur eine ihn kennt.';
+    + 'Es zählt das früheste bekannte Jahr, bei Covern und Remixen das der Version auf der Karte. Offen bleibt ein Song, wenn das Jahr zu schwach belegt ist oder die Quellen sich widersprechen.';
   clearTimeout(malTakt);
   malTakt = setTimeout(malVorschau, 200);
 }
@@ -1590,8 +1687,9 @@ async function drucke(probe) {
 }
 
 function sichereCSV() {
-  const q = (t) => (/[";\n]/.test(t) ? `"${String(t).replace(/"/g, '""')}"` : String(t));
-  const text = '\uFEFFInterpret;Titel;Jahr;Link\r\n' + songs.map((s) => [s.wer, s.was, s.jahr, refLink(s)].map(q).join(';')).join('\r\n');
+  // Ein Leerzeichen vor =, +, - und @ verhindert, dass Excel einen Songtitel als Formel ausführt. Beim Einlesen fällt es wieder weg.
+  const q = (x) => { const t = String(x).replace(/^[=+\-@]/, ' $&'); return /[";\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const text = '\uFEFFInterpret;Titel;Jahr;Link;Geprüft\r\n' + songs.map((s) => [s.wer, s.was, s.jahr, refLink(s), s.fest || s.sicher ? 'ja' : 'nein'].map(q).join(';')).join('\r\n');
   lade(new Blob([text], { type: 'text/csv' }), 'Plattenkiste-Songs.csv');
 }
 
@@ -1622,7 +1720,7 @@ $('discogs').onchange = async () => {
   }
   malStand();
 };
-$('csvDatei').onchange = async (e) => { const d = e.target.files[0]; if (d) await leseEin(await d.text()); e.target.value = ''; };
+$('csvDatei').onchange = async (e) => { const d = e.target.files[0]; if (d) await leseEin(dateiText(await d.arrayBuffer())); e.target.value = ''; };
 $('suchen').onclick = () => { if (suche.an) suche.an = false; else sucheJahre(); };
 $('videos').onclick = pruefeVideos;
 $('filter').onclick = () => { const an = $('filter').getAttribute('aria-pressed') !== 'true'; $('filter').setAttribute('aria-pressed', an); $('filter').textContent = an ? 'Alle zeigen' : 'Nur offene zeigen'; $('liste').classList.toggle('nur', an); };
