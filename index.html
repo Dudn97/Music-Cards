@@ -42,6 +42,10 @@ button{cursor:pointer;touch-action:manipulation}
 .kopf nav{display:flex;gap:4px}
 .kopf nav button{min-height:44px;padding:0 clamp(6px,3vw,12px);white-space:nowrap;border:0;background:none;color:#fff;opacity:.72;font-weight:800;border-bottom:3px solid transparent}
 .kopf nav button[aria-current=page]{opacity:1;border-color:var(--label)}
+@media(max-width:519px){
+  .kopf{gap:8px}
+  .kopf h1{flex:none;width:30px;height:30px;border-radius:50%;font-size:0;background:radial-gradient(circle closest-side,var(--vinyl) 0 11%,var(--label) 13% 44%,var(--vinyl) 46%)}
+}
 
 /* Spielen */
 #spielen{--d:max(190px,min(84vw,100svh - 340px,440px));display:flex;flex-direction:column;align-items:center;gap:20px;
@@ -64,7 +68,7 @@ button{cursor:pointer;touch-action:manipulation}
 .zeit circle{fill:none;stroke:var(--label);stroke-width:1.2;stroke-linecap:round}
 .label{position:absolute;inset:27.5%;border:0;border-radius:50%;padding:0;background:var(--label);color:#1d0d15;box-shadow:0 0 0 3px #0b0709}
 .label svg{position:absolute;inset:0;width:100%;height:100%}
-.label .schrift{font:800 10.5px var(--text);letter-spacing:.06em;fill:#1d0d15}
+.label .schrift{font:800 10.5px var(--text);letter-spacing:.35em;fill:#1d0d15}
 .dreht .label .ring{animation:dreh 1.8s linear infinite;transform-origin:50% 50%}
 @keyframes dreh{to{transform:rotate(1turn)}}
 .durch .platte,.durch .platte *{pointer-events:none}
@@ -72,12 +76,45 @@ button{cursor:pointer;touch-action:manipulation}
 .neben{display:flex;gap:10px}
 .gross{width:100%;max-width:440px;min-height:62px;font-size:21px;margin-block-end:auto}
 
+/* Ohne Karten: Die Platte steckt in einer Lochhülle, darunter liegt der Rest vom Stapel. Hinten steht die Antwort wie auf der gedruckten Karte. */
+.seite{position:absolute;inset:0}
+.durch .seite{pointer-events:none}
+#spielen:not(.stapel) :is(.stoss,.huelle,#seiteHinten,#ansage,#mischen,#weiter),.stapel #scannen,.stapel #status:empty,.anfang #neben,#spielen:not(.anfang) #mischen{display:none}
+#spielen.stapel{--d:max(220px,min(90vw,100svh - 262px,600px));overflow-x:hidden;overflow-x:clip}
+#spielen.stapel:has(#status:not(:empty)){--d:max(190px,min(84vw,100svh - 350px,440px))}
+#status:not(:empty)~#mischen,.ohne :is(#fragen,#symbol){display:none}
+.stapel .seite,.stoss{border-radius:6px}
+.stapel .seite{overflow:hidden;-webkit-backface-visibility:hidden;backface-visibility:hidden;box-shadow:0 14px 36px #0007}
+.stoss{position:absolute;inset:0;background:#8d5a70;transform:rotate(1.6deg);pointer-events:none}
+.letzte .stoss{background:#3a0a20;transform:none}
+#seiteHinten,.gedreht #seiteVorn{visibility:hidden}
+.gedreht #seiteHinten{visibility:visible}
+.stapel .platte{inset:4% 3% 2%;box-shadow:none}
+.stapel .zeit{inset:21% 20% 19%}
+.stapel .zeit circle{stroke-width:2.2}
+.huelle{position:absolute;inset:0;pointer-events:none;color:#1d0d15;color-scheme:light;font-weight:800;font-size:max(16px,min(var(--d)*.05,26px));
+  background:radial-gradient(circle at 50% 51%,#0000 calc(var(--d)*.265),#0009 calc(var(--d)*.3),#fff calc(var(--d)*.3 + 1px))}
+#frage{position:absolute;inset:4.5% 5.5% auto;line-height:1.12;font-size:calc(var(--d)*max(.062,min(.112,2.1/var(--n,19))))}
+#fragen{position:absolute;left:3%;bottom:2%;width:auto;min-height:44px;padding:0 1.5em 0 2.5%;border:0;border-radius:8px;-webkit-appearance:none;appearance:none;pointer-events:auto;cursor:pointer;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%231d0d15' stroke-width='2'/%3E%3C/svg%3E") no-repeat right .45em center/.62em}
+#zaehler{position:absolute;right:5.5%;bottom:2%;line-height:44px}
+#antwort{display:block;width:100%;height:100%}
+#tapKlein{position:absolute;right:4%;top:2%;width:max(34px,12.5%);aspect-ratio:1;padding:0;border:0;border-radius:50%;background:#fff}
+#tapKlein::after{content:"";position:absolute;inset:-7px}
+#tapKlein svg{display:block;width:100%}
+.stapel #status{min-height:0;max-width:34em;font-size:18px;font-weight:500;line-height:1.45}
+#mischen{min-width:160px}
+#ansage{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
 @media(max-height:520px) and (min-width:600px){
   #spielen{--d:min(42vw,100svh - 110px);display:grid;grid-template-columns:auto minmax(0,340px);grid-template-rows:1fr auto auto 1fr;justify-content:center;column-gap:56px;row-gap:14px}
+  #spielen.stapel,#spielen.stapel:has(#status:not(:empty)){--d:min(44vw,100svh - 108px)}
+  #spielen.stapel:has(#status:not(:empty)){grid-template-rows:auto auto 1fr}
   .deck{grid-row:1/-1;margin:0;align-self:center}
-  #status{align-self:end}
-  .neben{justify-content:center}
-  .gross{align-self:start;margin:0}
+  #status,.neben,#mischen,.gross{grid-column:2}
+  #status{grid-row:1;align-self:end}
+  .neben,#mischen{grid-row:2;justify-content:center}
+  .gross{grid-row:3;align-self:start;margin:0}
 }
 
 /* Kamera */
@@ -150,7 +187,8 @@ progress::-moz-progress-bar{background:var(--label)}
 <header class="kopf">
   <h1>Plattenkiste</h1>
   <nav aria-label="Bereiche">
-    <button id="navSpielen" type="button">Spielen</button>
+    <button id="navSpielen" type="button">Mit Karten</button>
+    <button id="navZufall" type="button">Ohne Karten</button>
     <button id="navBauen" type="button">Karten bauen</button>
   </nav>
 </header>
@@ -158,23 +196,44 @@ progress::-moz-progress-bar{background:var(--label)}
 <main id="spielen" hidden>
   <div class="deck" id="deck">
     <div class="unten" id="unten" aria-hidden="true" inert><div id="ytHost" hidden></div><div id="spHost" hidden></div></div>
-    <div class="platte">
-      <button class="label" id="tap" type="button" aria-label="Karte scannen">
-        <svg class="ring" viewBox="0 0 100 100" aria-hidden="true">
-          <defs><path id="bogen" d="M50 50m-39 0a39 39 0 1 1 78 0a39 39 0 1 1 -78 0"/></defs>
-          <text class="schrift"><textPath href="#bogen" textLength="238">PLATTENKISTE · HÖR GENAU HIN ·</textPath></text>
-        </svg>
-        <svg viewBox="0 0 100 100" aria-hidden="true"><path id="symbol" fill="#1d0d15"/></svg>
-      </button>
+    <div class="stoss"></div>
+    <div class="seite" id="seiteVorn">
+      <div class="platte">
+        <button class="label" id="tap" type="button" aria-label="Karte scannen">
+          <svg class="ring" viewBox="0 0 100 100" aria-hidden="true">
+            <defs><path id="bogen" d="M50 50m-39 0a39 39 0 1 1 78 0a39 39 0 1 1 -78 0"/></defs>
+            <text class="schrift"><textPath href="#bogen" textLength="238">PLATTENKISTE · HÖR GENAU HIN ·</textPath></text>
+          </svg>
+          <svg viewBox="0 0 100 100" aria-hidden="true"><path id="symbol" fill="#1d0d15"/></svg>
+        </button>
+      </div>
+      <div class="huelle">
+        <p id="frage" role="status"></p>
+        <select id="fragen" aria-label="Welche Fragen kommen">
+          <option value="mix">Gemischte Fragen</option>
+          <option value="jahr">Nur Jahr</option>
+          <option value="wer">Nur Interpret</option>
+          <option value="was">Nur Titel</option>
+          <option value="alle">Alle drei zusammen</option>
+        </select>
+        <span id="zaehler"></span>
+      </div>
+      <svg class="zeit" viewBox="0 0 100 100" aria-hidden="true"><circle id="bogenZeit" cx="50" cy="50" r="49" pathLength="100" stroke-dasharray="0 100"/></svg>
     </div>
-    <svg class="zeit" viewBox="0 0 100 100" aria-hidden="true"><circle id="bogenZeit" cx="50" cy="50" r="49" pathLength="100" stroke-dasharray="0 100"/></svg>
+    <div class="seite" id="seiteHinten" inert>
+      <canvas id="antwort" aria-hidden="true"></canvas>
+      <button id="tapKlein" type="button" aria-label="Pause"><svg viewBox="22 22 56 56" aria-hidden="true"><path id="symbolKlein" fill="#1d0d15"/></svg></button>
+    </div>
+    <p id="ansage" role="status"></p>
   </div>
   <p id="status" role="status"></p>
   <div class="neben" id="neben">
     <button class="btn zwei" id="vorn" type="button">Von vorn</button>
     <button class="btn zwei" id="stelle" type="button">Andere Stelle</button>
   </div>
+  <button class="btn zwei" id="mischen" type="button">Neu mischen</button>
   <button class="btn gross" id="scannen" type="button">Karte scannen</button>
+  <button class="btn gross" id="weiter" type="button">Track abspielen</button>
 </main>
 
 <div id="kamera" role="dialog" aria-label="Karte scannen" hidden>
@@ -226,6 +285,12 @@ progress::-moz-progress-bar{background:var(--label)}
       <label class="feld"><span>Discogs-Token</span><input id="discogs" type="password" autocomplete="off" spellcheck="false"></label>
       <p class="meldung" id="discogsMeldung" role="status" hidden></p>
     </details>
+    <details>
+      <summary>Ohne Karten spielen, auch am Handy</summary>
+      <p>„Ohne Karten“ spielt zufällige Songs aus dieser Liste. Sie liegt nur in diesem Browser. So kommt sie auf andere Geräte:</p>
+      <p><b>Auf ein Gerät:</b> Klick auf „CSV sichern“, schick dir die Datei und öffne sie dort unter „Ohne Karten“.</p>
+      <p><b>Auf alle Geräte:</b> Lade die CSV auf GitHub neben die index.html. Sie muss genau Plattenkiste-Songs.csv heißen. Wer keine eigene Liste hat, spielt dann mit dieser. Die Songliste ist damit öffentlich.</p>
+    </details>
     <div id="liste"></div>
   </section>
 
@@ -270,7 +335,9 @@ var qrcode=(function(){var P=function(x,w){var g=236,l=17,n=x,s=O[w],t=null,r=0,
      …/#y<YouTube-ID>.45         dasselbe, Start bei Sekunde 45
      …/#s<Spotify-Track-ID>      30-Sekunden-Ausschnitt über Spotify
    Interpret, Titel und Jahr stehen ausschließlich auf der gedruckten Rückseite.
-   Deine Songliste liegt im Browser (localStorage), nicht auf dem Webserver. */
+   Deine Songliste liegt im Browser (localStorage), nicht auf dem Webserver.
+
+   Ohne Karten geht es auch: …/#zufall spielt zufällige Songs aus der Liste und zeigt die Rückseite auf dem Bildschirm. */
 
 const $ = (id) => document.getElementById(id);
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -720,7 +787,7 @@ const yt = {
     this.p.playVideo();                 // klappt nur, wenn der Browser Ton ohne Antippen erlaubt
   },
   neu(z) {
-    if (deck.ref?.src !== 'y') return;
+    if (deck.ref?.src !== 'y') { if (z === 1) this.pause(); return; }      // kam zu spät, es liegt schon etwas anderes auf
     if (deck.zustand === 'laedt' && (z === 0 || z === 2)) return;      // Nachzügler vom vorigen Song
     const name = { 0: 'ende', 1: 'laeuft', 2: 'pause', 3: 'puffert' }[z];
     if (name) deck.setze(name);
@@ -756,7 +823,7 @@ const sp = {
     this.c.play();
   },
   neu(d) {
-    if (deck.ref?.src !== 's') return;
+    if (deck.ref?.src !== 's') { if (!d.isPaused) this.pause(); return; }
     this.pos = d.position / 1000;
     this.dauer = d.duration / 1000;
     // Am Ende meldet Spotify kein „pausiert“, sondern bleibt auf der letzten Position stehen.
@@ -790,6 +857,7 @@ const TEXT = {
   haengt: ['Das dauert zu lange. Antippen für einen neuen Versuch.', 'spiel', 'Neu laden'],
   fehler: ['', 'scan', 'Nächste Karte scannen'],
 };
+const TEXT_OHNE = { leer: ['', 'spiel', 'Track abspielen'], fehler: ['', 'spiel', 'Noch einmal versuchen'] };
 
 const deck = {
   ref: null, zustand: 'leer', nr: 0, wache: 0, haenger: 0, kette: Promise.resolve(),
@@ -807,7 +875,7 @@ const deck = {
       if (nr !== this.nr) return;
       try { await this.motor.lade(ref); }
       catch {
-        if (nr === this.nr) this.setze('fehler', 'Keine Verbindung zum Player. Prüf das Internet und scanne die Karte noch einmal.');
+        if (nr === this.nr) this.setze('fehler', stapel.an ? 'Keine Verbindung. Prüf das Internet und tipp auf die Platte.' : 'Keine Verbindung zum Player. Prüf das Internet und scanne die Karte noch einmal.');
         return;
       }
       // Startet der Browser den Ton nicht von selbst, übernimmt der Finger.
@@ -815,12 +883,24 @@ const deck = {
     });
   },
 
+  /** Nimmt die Karte vom Teller. Die Player bleiben bestehen, damit das iPhone den Ton nicht neu freigeben muss. */
+  ablegen() {
+    this.nr++;
+    if (this.ref) this.motor.pause();
+    this.ref = null;
+    clearTimeout(this.wache);
+    this.durchtippen(false);
+    maske.aus();
+    this.setze('leer');
+  },
+
   setze(zustand, text) {
+    if (zustand === 'laeuft' && $('spielen').hidden) { this.motor.pause(); zustand = 'pause'; }      // beim Laden zu „Karten bauen“ gewechselt
     this.zustand = zustand;
-    const [satz, symbol, ansage] = TEXT[zustand];
-    $('status').textContent = text || satz;
-    $('symbol').setAttribute('d', SYMBOL[symbol]);
-    $('tap').setAttribute('aria-label', ansage);
+    const [satz, symbol, ansage] = (stapel.an && TEXT_OHNE[zustand]) || TEXT[zustand];
+    if (stapel.an) stapel.sag(zustand, text || satz); else $('status').textContent = text || satz;
+    for (const id of ['symbol', 'symbolKlein']) $(id).setAttribute('d', SYMBOL[symbol]);
+    for (const id of ['tap', 'tapKlein']) $(id).setAttribute('aria-label', ansage);
     $('deck').classList.toggle('dreht', zustand === 'laeuft');
     $('neben').style.visibility = ['laeuft', 'pause', 'ende'].includes(zustand) ? 'visible' : 'hidden';
     $('scannen').textContent = this.ref ? 'Nächste Karte scannen' : 'Karte scannen';
@@ -830,6 +910,7 @@ const deck = {
       funk?.postMessage('laeuft');
       wach.an();
       maske.an();
+      if (stapel.an) stapel.klappt();
     } else if (zustand !== 'puffert') wach.aus();
     maske.stand(this.laeuftGerade);
     // Bleibt das Laden hängen, bietet die Platte einen neuen Versuch an.
@@ -839,13 +920,14 @@ const deck = {
   },
 
   fehler(code) {
+    if (stapel.an) return stapel.klemmt(code);
     this.setze('fehler', code === 100
       ? 'Dieses Video gibt es nicht mehr. Leg die Karte beiseite.'
       : `Dieser Song lässt sich hier nicht abspielen (YouTube-Fehler ${code}). Leg die Karte beiseite.`);
   },
 
   tippe() {
-    if (this.zustand === 'leer' || this.zustand === 'fehler') return kamera.auf();
+    if (this.zustand === 'leer' || this.zustand === 'fehler') return stapel.an ? stapel.nochmal() : kamera.auf();
     if (this.zustand === 'laedt') return;
     if (this.zustand === 'haengt') return this.lege(this.ref);
     if (this.laeuftGerade) return this.motor.pause();
@@ -877,7 +959,7 @@ const deck = {
 
   zeichneZeit() {
     const { pos, dauer } = this.motor;
-    const anteil = this.ref && dauer ? Math.min(100, 100 * pos / dauer) : 0;
+    const anteil = this.ref && dauer && this.zustand !== 'laedt' ? Math.min(100, 100 * pos / dauer) : 0;
     $('bogenZeit').setAttribute('stroke-dasharray', `${anteil} 100`);
     $('bogenZeit').style.visibility = anteil > 0.2 ? 'visible' : 'hidden';
   },
@@ -952,6 +1034,169 @@ const maske = {
   aus() { this.stand(false); this.toene?.forEach((t) => t.pause()); },
 };
 
+/* ---------- Ohne Karten spielen ---------- */
+
+const FRAGE = { jahr: 'Welches Jahr?', wer: 'Wer ist das?', was: 'Wie heißt der Song?', alle: 'Wer, was, welches Jahr?' };
+const CSV_NAME = 'Plattenkiste-Songs.csv';
+const schluessel = (s) => s.src + s.id;
+const gemischt = (liste) => liste.map((x) => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x);
+function bewege(was, bilder, ms) {
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) was.animate?.(bilder, { duration: ms, easing: 'cubic-bezier(.4,0,.2,1)' });
+}
+
+/* Zieht zufällig Songs aus der Liste, jeden nur einmal pro Runde. In weg steht, was schon dran war, auch nach dem Schließen der Seite.
+   Hat dieser Browser keine Liste, gilt die Datei Plattenkiste-Songs.csv, falls sie neben der index.html liegt. */
+const stapel = {
+  an: false, liste: [], weg: new Set(speicher.lies('gespielt', [])),
+  song: null, frage: 'jahr', offen: false,                 // die Karte obenauf, offen heißt umgedreht
+  tuete: [], pech: [], seit: -1000, netz: null, laedt: false,
+  get rest() { return this.liste.filter((s) => !this.weg.has(schluessel(s))); },
+
+  schalte(an) {
+    if (an !== this.an) {
+      this.an = an;
+      $('spielen').classList.toggle('stapel', an);
+      this.song = null;
+      this.offen = false;
+      $('status').textContent = '';
+      deck.ablegen();
+    }
+    if (an) this.fuelle(); else this.zeichne();
+  },
+
+  async fuelle() {
+    this.liste = songs.filter(druckbar);
+    if (!songs.length) {
+      this.laedt = true;
+      if (!this.song) this.start('Hole die Songs …');
+      this.netz ??= fetch(CSV_NAME, { cache: 'no-cache', signal: AbortSignal.timeout?.(8000) })
+        .then(async (r) => ((r.ok && ausCSV(dateiText(await r.arrayBuffer()))) || []).filter(druckbar))
+        .catch(() => { this.netz = null; return []; });
+      const liste = await this.netz;
+      this.laedt = false;
+      if (!this.an || songs.length) return;
+      this.liste = liste;
+    }
+    if (!this.song) return this.start();
+    this.zeichne();
+    if (this.offen) this.malAntwort();
+  },
+
+  /** Zeigt den Stapel, bevor der erste Song läuft. */
+  start(titel = '', mehr = '') {
+    const n = this.liste.length, rest = this.rest.length;
+    this.song = null;
+    this.offen = false;
+    this.pech = [];
+    deck.ablegen();
+    this.schreib(titel || (!n ? (songs.length ? 'Noch kein Song komplett' : 'Noch keine Songs hier')
+      : rest === n ? `${n === 1 ? '1 Song' : n + ' Songs'} im Stapel` : rest ? `Noch ${rest} von ${n} Songs` : `Alle ${n} Songs gespielt`));
+    $('status').textContent = mehr || (titel || n ? '' : songs.length
+      ? 'Es braucht Link, Interpret, Titel und Jahr. Was fehlt, steht unter „Karten bauen“.'
+      : 'Deine Liste liegt nur in dem Browser, in dem du sie gebaut hast. Sichere sie dort mit „CSV sichern“ und öffne die Datei hier. Oder lies unter „Karten bauen“ eine Playlist ein.');
+    this.zeichne();
+  },
+
+  zeichne() {
+    const n = this.liste.length, rest = this.rest.length, klasse = $('spielen').classList;
+    klasse.toggle('anfang', this.an && !this.song);
+    klasse.toggle('ohne', this.an && !n);
+    $('tap').disabled = this.an && !n;
+    klasse.toggle('letzte', !rest);
+    $('deck').classList.toggle('gedreht', this.offen);
+    $('seiteVorn').inert = this.offen;
+    $('seiteHinten').inert = !this.offen;
+    $('zaehler').textContent = this.song ? `${n - rest} von ${n}` : '';
+    $('mischen').style.visibility = rest < n ? 'visible' : 'hidden';
+    $('weiter').disabled = this.laedt;
+    $('weiter').textContent = this.laedt ? 'Track abspielen' : !n ? (songs.length ? 'Songs vervollständigen' : 'CSV-Datei wählen')
+      : this.song && !this.offen ? 'Karte umdrehen' : !rest ? 'Neu mischen und spielen' : this.song ? 'Nächster Track' : 'Track abspielen';
+  },
+  schreib(text) {
+    $('frage').textContent = text;
+    $('frage').style.setProperty('--n', text.length);
+  },
+  /** Solange alles läuft, steht auf der Hülle die Frage. Sonst steht dort, was zu tun ist. */
+  sag(zustand, text) { this.schreib(this.song && /^(laedt|puffert|laeuft|pause|ende)$/.test(zustand) ? FRAGE[this.frage] : text); },
+
+  weiter() {
+    if (performance.now() - this.seit < 600) return;       // ein Doppeltipp soll keine Antwort verraten oder überspringen
+    if (!this.liste.length) { if (songs.length) gehe('bauen'); else $('csvDatei').click(); }
+    else if (this.song && !this.offen) this.dreh();
+    else this.zieh();
+  },
+  nochmal() { if (this.song) deck.lege(this.song); else this.weiter(); },
+  mische() {
+    this.weg.clear();
+    speicher.schreib('gespielt', []);
+  },
+
+  zieh(ersatz = false) {
+    if (songs.length) this.liste = songs.filter(druckbar);
+    let topf = this.rest;
+    if (!topf.length) { this.mische(); topf = this.liste.filter((s) => s !== this.song || this.liste.length === 1); }
+    if (!topf.length) return this.start();
+    const s = topf[Math.floor(Math.random() * topf.length)];
+    this.weg.add(schluessel(s));
+    speicher.schreib('gespielt', [...this.weg]);
+    if (!ersatz) this.frage = this.waehle();
+    if (this.offen) bewege($('seiteHinten'), [{ visibility: 'visible', transform: 'none' }, { visibility: 'visible', transform: 'translateX(calc(-50vw - 65%)) rotate(-9deg)' }], 420);
+    $('seiteVorn').getAnimations?.().forEach((a) => a.cancel());
+    this.song = s;
+    this.offen = false;
+    this.seit = performance.now();
+    $('ansage').textContent = $('status').textContent = '';
+    this.zeichne();
+    deck.lege(s);
+    ladeSchriften([s]);                                    // damit die Rückseite beim Umdrehen gleich fertig ist
+  },
+  waehle() {
+    const wahl = $('fragen').value;
+    if (wahl !== 'mix') return wahl;
+    if (!this.tuete.length) this.tuete = gemischt(['jahr', 'wer', 'was']);
+    return this.tuete.pop();
+  },
+
+  dreh() {
+    const s = this.song, tief = 'perspective(1400px) ';
+    this.offen = true;
+    this.seit = performance.now();
+    this.malAntwort();
+    ladeSchriften([s]).then(() => { if (this.offen && this.song === s) this.malAntwort(); });
+    $('ansage').textContent = `${s.jahr}, ${s.wer}, ${s.was}`;
+    this.zeichne();
+    bewege($('seiteVorn'), [{ visibility: 'visible', transform: tief + 'rotateY(0deg)' }, { visibility: 'visible', transform: tief + 'rotateY(180deg)' }], 560);
+    bewege($('seiteHinten'), [{ transform: tief + 'rotateY(-180deg)' }, { transform: tief + 'rotateY(0deg)' }], 560);
+  },
+  malAntwort() {
+    const c = $('antwort'), px = ($('deck').clientWidth * (devicePixelRatio || 1)) / 65, g = c.getContext('2d');
+    c.width = c.height = Math.round(65 * px);
+    g.setTransform(px, 0, 0, px, 0, 0);
+    malHinten(g, this.song, { mm: 65, voll: true, ungeprueft: !this.song.fest && !this.song.sicher }, '');
+  },
+
+  /** Ein gesperrtes Video wird übersprungen. Gehen fünf nacheinander nicht, liegt es am Anschluss und nicht an den Songs. */
+  klemmt(code) {
+    if (!this.song || this.offen) return deck.setze('fehler');
+    this.pech.push([this.song, code]);
+    if (this.pech.length < 5) return this.zieh(true);
+    for (const [s] of this.pech) this.weg.delete(schluessel(s));
+    speicher.schreib('gespielt', [...this.weg]);
+    this.start('Die Videos spielen nicht', 'Fünf nacheinander gingen nicht. Vermutlich bremst YouTube deinen Anschluss. Warte eine Stunde und versuch es dann noch einmal.');
+  },
+  /** Läuft nach gesperrten Videos wieder eines, stehen die gesperrten in der Liste als offen. */
+  klappt() {
+    const gesperrt = this.pech.splice(0).filter(([s, code]) => songs.includes(s) && code >= 100);
+    if (!gesperrt.length) return;
+    for (const [s, code] of gesperrt) { s.sperre = `Video spielt nicht (Fehler ${code})`; malZeile(s); }
+    malStand();
+    sichere();
+    this.liste = songs.filter(druckbar);
+    this.zeichne();
+  },
+};
+addEventListener('resize', () => { if (stapel.offen && !$('spielen').hidden) stapel.malAntwort(); });
+
 /* ---------- Kamera ---------- */
 
 const kamera = {
@@ -1020,16 +1265,22 @@ const kamera = {
 /* ---------- Ansichten ---------- */
 
 let bauHoehe = 0;                        // Scrollposition der Liste, damit man nach „Karte testen“ zurückfindet
+/** name: spielen (mit Karten), zufall (ohne Karten) oder bauen */
 function zeige(name) {
-  const spielen = name === 'spielen';
-  if (spielen && !$('bauen').hidden) bauHoehe = scrollY;
-  $('spielen').hidden = !spielen;
-  $('bauen').hidden = spielen;
-  document.body.classList.toggle('spielt', spielen);
-  $('navSpielen').setAttribute('aria-current', spielen ? 'page' : 'false');
-  $('navBauen').setAttribute('aria-current', spielen ? 'false' : 'page');
-  if (!spielen && deck.laeuftGerade) deck.motor.pause();
-  scrollTo(0, spielen ? 0 : bauHoehe);
+  const bauen = name === 'bauen';
+  if (!bauen && !$('bauen').hidden) bauHoehe = scrollY;
+  $('spielen').hidden = bauen;
+  $('bauen').hidden = !bauen;
+  document.body.classList.toggle('spielt', !bauen);
+  for (const [nav, ziel] of [['navSpielen', 'spielen'], ['navZufall', 'zufall'], ['navBauen', 'bauen']]) $(nav).setAttribute('aria-current', ziel === name ? 'page' : 'false');
+  if (!bauen) stapel.schalte(name === 'zufall'); else if (deck.laeuftGerade) deck.motor.pause();
+  scrollTo(0, bauen ? bauHoehe : 0);
+}
+/** Wechselt über die Menüleiste. Mit #zufall in der Adresse lässt sich „Ohne Karten“ direkt öffnen, etwa vom Startbildschirm. */
+function gehe(name) {
+  const marke = name === 'zufall' ? '#zufall' : location.hash === '#zufall' ? '' : location.hash;
+  try { history.replaceState(null, '', location.pathname + location.search + marke); } catch { /* in Vorschaufenstern verboten, dort reicht der Wechsel */ }
+  zeige(name);
 }
 function starteKarte(ref) {
   history.replaceState(null, '', refCode(ref));
@@ -1252,9 +1503,9 @@ function ausCSV(text) {
     if (!ref && /^[\w-]{11}$/.test(feld('link'))) ref = leseRef('https://youtu.be/' + feld('link'));
     const s = leer(ref);
     s.wer = kopf[0] === 'interpret' ? feld('wer') : feld('wer').replace(/\s*;\s*/g, ', ');   // Exportify trennt mit Semikolon
-    s.was = titelSauber(feld('was'));
+    s.was = wo.geprueft >= 0 ? feld('was') : titelSauber(feld('was'));             // in der eigenen Sicherung bleibt der Titel, wie er auf der Karte steht
     const fest = +(feld('jahrFest').match(/\d{4}/)?.[0] || 0), album = +(feld('jahrAlbum').match(/\d{4}/)?.[0] || 0);
-    if (fest && !/^nein$/i.test(feld('geprueft'))) { s.jahr = fest; s.fest = true; }
+    if (fest) { s.jahr = fest; s.fest = !/^nein$/i.test(feld('geprueft')); }
     if (album) s.k.s = album;
     return s;
   }).filter((s) => s.id || s.was);
@@ -1373,7 +1624,7 @@ function neueZeile(s) {
   const hoer = el('button', { className: 'taste hoer', type: 'button', ariaLabel: 'Karte testen', title: 'Karte testen', innerHTML: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>' });
   const mehr = el('div', { className: 'mehr' });
   const zeile = el('div', { className: 'song' }, jahr, wer, weg, was, hoer, mehr);
-  hoer.onclick = () => { if (s.id) location.hash = refCode(s); };
+  hoer.onclick = () => { if (location.hash === refCode(s)) starteKarte(s); else if (s.id) location.hash = refCode(s); };
   jahr.oninput = () => {
     const j = +jahr.value;
     if (/^\d{4}$/.test(jahr.value) && j > 1900 && j < 2100) { s.jahr = j; s.fest = true; } else { s.jahr = ''; s.fest = false; s.sicher = false; }
@@ -1530,7 +1781,7 @@ function malVorne(g, s, opt, px) {
   g.restore();
 }
 function malHinten(g, s, opt, nr) {
-  const f = opt.mm / 65, [, farbe, schrift, name] = jahrzehnt(s.jahr);
+  const f = opt.mm / 65, [, farbe, schrift, zeit] = jahrzehnt(s.jahr), name = zeit + (opt.ungeprueft ? ', Jahr ungeprüft' : '');
   g.save();
   g.scale(f, f);
   g.fillStyle = opt.voll ? farbe : '#fff';
@@ -1690,14 +1941,23 @@ function sichereCSV() {
   // Ein Leerzeichen vor =, +, - und @ verhindert, dass Excel einen Songtitel als Formel ausführt. Beim Einlesen fällt es wieder weg.
   const q = (x) => { const t = String(x).replace(/^[=+\-@]/, ' $&'); return /[";\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
   const text = '\uFEFFInterpret;Titel;Jahr;Link;Geprüft\r\n' + songs.map((s) => [s.wer, s.was, s.jahr, refLink(s), s.fest || s.sicher ? 'ja' : 'nein'].map(q).join(';')).join('\r\n');
-  lade(new Blob([text], { type: 'text/csv' }), 'Plattenkiste-Songs.csv');
+  lade(new Blob([text], { type: 'text/csv' }), CSV_NAME);
 }
 
 /* ---------- Bedienung ---------- */
 
-$('navSpielen').onclick = () => zeige('spielen');
-$('navBauen').onclick = () => { zeige('bauen'); malVorschau(); };
-$('tap').onclick = () => deck.tippe();
+$('navSpielen').onclick = () => gehe('spielen');
+$('navZufall').onclick = () => { if (!$('spielen').hidden) stapel.song = null; gehe('zufall'); };      // ein zweiter Klick führt zurück zum Stapel
+$('navBauen').onclick = () => { gehe('bauen'); malVorschau(); };
+$('tap').onclick = $('tapKlein').onclick = () => deck.tippe();
+$('weiter').onclick = () => stapel.weiter();
+$('mischen').onclick = () => { stapel.mische(); stapel.start(); };
+$('fragen').value = speicher.lies('fragen', 'mix');
+$('fragen').onchange = () => {
+  speicher.schreib('fragen', $('fragen').value);
+  if ($('fragen').value !== 'mix') stapel.frage = $('fragen').value;
+  if (stapel.song) stapel.sag(deck.zustand, $('frage').textContent);
+};
 $('scannen').onclick = () => kamera.auf();
 $('vorn').onclick = () => deck.motor.nochmal();
 $('stelle').onclick = () => deck.andereStelle();
@@ -1720,7 +1980,14 @@ $('discogs').onchange = async () => {
   }
   malStand();
 };
-$('csvDatei').onchange = async (e) => { const d = e.target.files[0]; if (d) await leseEin(dateiText(await d.arrayBuffer())); e.target.value = ''; };
+$('csvDatei').onchange = async (e) => {
+  const d = e.target.files[0];
+  if (d) await leseEin(dateiText(await d.arrayBuffer()));
+  e.target.value = '';
+  if (!d || $('spielen').hidden) return;
+  await stapel.fuelle();
+  if (!songs.length) $('status').textContent = $('meldung').textContent;
+};
 $('suchen').onclick = () => { if (suche.an) suche.an = false; else sucheJahre(); };
 $('videos').onclick = pruefeVideos;
 $('filter').onclick = () => { const an = $('filter').getAttribute('aria-pressed') !== 'true'; $('filter').setAttribute('aria-pressed', an); $('filter').textContent = an ? 'Alle zeigen' : 'Nur offene zeigen'; $('liste').classList.toggle('nur', an); };
@@ -1749,7 +2016,7 @@ if (!$('basis').value && location.protocol === 'https:') $('basis').value = loca
 
 addEventListener('hashchange', () => {
   const ref = leseRef(location.hash);
-  zeige(ref ? 'spielen' : 'bauen');
+  zeige(ref ? 'spielen' : location.hash === '#zufall' ? 'zufall' : 'bauen');
   if (ref) deck.lege(ref);
 });
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && kamera.an) kamera.zu(); });
@@ -1757,7 +2024,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && kam
 
 deck.setze('leer');
 const karte = leseRef(location.hash);
-zeige(karte || !matchMedia('(min-width: 900px)').matches ? 'spielen' : 'bauen');
+zeige(karte ? 'spielen' : location.hash === '#zufall' ? 'zufall' : matchMedia('(min-width: 900px)').matches ? 'bauen' : 'spielen');
 malListe();
 if (karte) deck.lege(karte);
 if (location.protocol === 'file:') melde('meldung', 'Die Seite liegt gerade nur als Datei auf deinem Gerät. YouTube und Kamera funktionieren erst, wenn sie unter https:// im Netz steht.', true);
